@@ -200,6 +200,15 @@ workflow BenchmarkVCFs {
         File IndelDistributionStats = CombineSummaries.IDD_combined_summaries
         File SNPSubstitutionStats = CombineSummaries.ST_combined_summaries
         File ROCStats = CombineSummaries.ROC_combined_summaries
+        File ErrorSummary = CombineSummaries.error_summary
+
+        # Whole-genome (AllRegions, all genotypes) error counts as scalars, for easy use in Terra data tables
+        Int SNP_FP = CombineSummaries.snp_fp
+        Int SNP_FN = CombineSummaries.snp_fn
+        Int SNP_Errors = CombineSummaries.snp_errors
+        Int INDEL_FP = CombineSummaries.indel_fp
+        Int INDEL_FN = CombineSummaries.indel_fn
+        Int INDEL_Errors = CombineSummaries.indel_errors
 
         File vcfeval_combined_output = StandardVCFEval.combined_output
         File? igv_session = IGVSession.igv_session
@@ -693,6 +702,27 @@ task CombineSummaries {
         full_IDD.to_csv('IndelDistributionStats.tsv', sep='\t', index=False)
         full_ST.to_csv('SNPSubstitutionStats.tsv', sep='\t', index=False)
 
+        # Error summary: FP, FN and total errors (FP + FN) split by SNP vs INDEL, for every interval and genotype label
+        error_summary = simple_summary[simple_summary['Type'].str.endswith('SNP') | simple_summary['Type'].str.endswith('INDEL')].copy()
+        error_summary = error_summary[~error_summary['Type'].str.endswith('MASNP')]
+        error_summary['Variant_Type'] = error_summary['Type'].apply(lambda t: 'INDEL' if t.endswith('INDEL') else 'SNP')
+        error_summary['Genotype'] = error_summary['Type'].apply(lambda t: t[:-len('INDEL')] if t.endswith('INDEL') else t[:-len('SNP')]).replace('', 'All')
+        for col in ['FP', 'FN']:
+            error_summary[col] = error_summary[col].astype(int)
+        error_summary['Errors'] = error_summary['FP'] + error_summary['FN']
+        error_summary = error_summary[metadata_cols + ['Variant_Type', 'Genotype', 'FP', 'FN', 'Errors', 'Precision', 'Recall', 'F1_Score']]
+        error_summary.to_csv('ErrorSummary.tsv', sep='\t', index=False)
+
+        # Scalar whole-genome counts (AllRegions interval, all genotypes)
+        whole_genome = error_summary[(error_summary['Interval'] == 'AllRegions') & (error_summary['Genotype'] == 'All')]
+        for variant_type in ['SNP', 'INDEL']:
+            row = whole_genome[whole_genome['Variant_Type'] == variant_type]
+            if len(row) != 1:
+                raise ValueError(f'Expected exactly one AllRegions row for {variant_type}, found {len(row)}')
+            for stat in ['FP', 'FN', 'Errors']:
+                with open(f'{variant_type.lower()}_{stat.lower()}.txt', 'w') as f:
+                    f.write(str(int(row[stat].iloc[0])))
+
         CODE
     >>>
 
@@ -708,5 +738,12 @@ task CombineSummaries {
         File IDD_combined_summaries = "IndelDistributionStats.tsv"
         File ST_combined_summaries = "SNPSubstitutionStats.tsv"
         File ROC_combined_summaries = "ROCStats.tsv"
+        File error_summary = "ErrorSummary.tsv"
+        Int snp_fp = read_int("snp_fp.txt")
+        Int snp_fn = read_int("snp_fn.txt")
+        Int snp_errors = read_int("snp_errors.txt")
+        Int indel_fp = read_int("indel_fp.txt")
+        Int indel_fn = read_int("indel_fn.txt")
+        Int indel_errors = read_int("indel_errors.txt")
     }
 }

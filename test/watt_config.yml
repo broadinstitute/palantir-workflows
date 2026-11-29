@@ -17,6 +17,9 @@ BenchmarkVCFs:
     unmatching_genotypes:
       test_inputs: "/test/BenchmarkVCFs/test_unmatching_genotypes_inputs.json"
       expected_outputs: "/test/BenchmarkVCFs/test_unmatching_genotypes_outputs.json"
+    error_summary:
+      test_inputs: "/test/BenchmarkVCFs/test_error_summary_inputs.json"
+      expected_outputs: "/test/BenchmarkVCFs/test_error_summary_outputs.json"
 
 BenchmarkAndCompareVCFs:
   path: "/BenchmarkVCFs/BenchmarkAndCompareVCFs.wdl"

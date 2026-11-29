@@ -51,6 +51,8 @@ The following are the top-level inputs for the workflow.
 * `stratifier_intervals` - (default = `[]`) list of interval files to stratify by to compute benchmarking statistics over.
 * `stratifier_labels` - (default = `[]`) list of names for the given `strat_intervals`. The order must match, and the sizes must agree.
 
+  **GIAB stratification preset:** [`BenchmarkVCFs/stratifications/GIAB_v3.6_GRCh38_stratifiers.json`](../stratifications/GIAB_v3.6_GRCh38_stratifiers.json) is a partial inputs JSON that fills `stratifier_intervals` and `stratifier_labels` with a set of commonly used GIAB genome stratifications (v3.6, GRCh38: GC content, low mappability, homopolymers, tandem repeats, segmental duplications, MHC, all difficult / not in all difficult, coding regions, bad promoters). The files are referenced by their public NIST URLs and are not copied into this repo; merge the JSON into your own inputs, or mirror the files to a bucket and swap the paths. See [`Utilities/IntervalFiles/README.md`](../../Utilities/IntervalFiles/README.md) for the v3.1 versions already mirrored on `gs://broad-dsde-methods-hydro-gen-truth-data-public`. The full v3.6 list is at https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/release/genome-stratifications/v3.6/.
+
 * `evaluation_intervals` - if provided, only variants inside this bed file will be counted in main statistics. Note this is slightly different from using a `strat_interval` because `vcfeval` will process variants on the boundary slightly differently here (see the RTG manual for details). This is intended to be used when one has a "high confidence" region for known truth samples.
 
 * `score_field` - (default = `"GQ"`) an optional field to use for stratifying ROC data. The `vcfeval` tool will be run to produce the proper ROC data with the given string input to `--vcf-score-field`. Example values include `"GQ"`, `INFO.<NAME>`, and `FORMAT.<NAME>`. See the `vcfeval` documentation for more information. **WARNING**: Some values might not make sense to stratify when interested in *both* precision and recall statistics. For example, with the value `FORMAT.DP` it might make sense to evaluate precision of calls made by depth in the callset, but often the baseline/truth doesn't have any intrinsic DP associated with each variant, and so any present in the baseline may lead to misleading recall statistics.
@@ -78,13 +80,16 @@ performance on different inputs.
 
 ### Interpreting Output Data
 
-There are four files output by the workflow. They are:
+The main files output by the workflow are:
 
 * `SimpleSummary` - This file contains counts of the usual TP, FP, etc. statistics, along with computed Precision, Recall, and F1_Score stats. These are broken down by user-provided intervals, and by zygosity of variants.
 * `IndelDistributionStats` - This file contains distributions of the TP, FP, etc. statistics by length of INDEL, where negative values correspond to deletions. For convenience, the column `INDEL_Type` labels the variant class as `Ins` or `Del` accordingly, so users can readily group and process their own statistics per class.
 * `SNPSubstitutionStats` - This file contains distributions of the TP, FP, etc. statistics by SNP substitution
   (e.g. `A>C`, `A>G`, etc.). For convenience, the column `Substitution_Type` labels the variant class as `Ti` or `Tv` depending on if the substitution is a transition or transversion accordingly, so users can readily group and process their own statistics per class.
 * `ROCStats` - This file is the ROC outputs by `vcfeval`, relative to the whole genome. A `score_field` column records the user input score label for the given row.
+* `ErrorSummary` - A compact view of the error counts in `SimpleSummary`, restricted to SNPs and INDELs. Each row (one per interval and genotype class, with `Genotype` one of `All`, `Het`, `HomVar`) has `Variant_Type` (`SNP` or `INDEL`), `FP`, `FN`, and `Errors = FP + FN`, along with Precision, Recall, and F1_Score.
+
+The whole-genome (`AllRegions`, all genotypes) counts are also returned as scalar `Int` outputs, so they can be shown directly as columns in a Terra data table: `SNP_FP`, `SNP_FN`, `SNP_Errors`, `INDEL_FP`, `INDEL_FN`, and `INDEL_Errors`. These are the same numbers as the `AllRegions` `SNP` and `INDEL` rows of `SimpleSummary`. Note that they are counted after `vcfeval --decompose` by `bcftools stats`, so they can differ slightly from counts reported by other tools such as hap.py.
 
 The convention as advised by RTG when computing Precision / Recall statistics is:
 

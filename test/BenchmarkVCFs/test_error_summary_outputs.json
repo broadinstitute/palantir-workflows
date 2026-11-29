@@ -1,0 +1,15 @@
+{
+    "BenchmarkVCFs.ErrorSummary": "gs://broad-gp-hydrogen-palantir-workflows-test-data/BenchmarkVCFs/error_summary/outputs/ErrorSummary.tsv",
+    "BenchmarkVCFs.SNP_FP": 2,
+    "BenchmarkVCFs.SNP_FN": 3,
+    "BenchmarkVCFs.SNP_Errors": 5,
+    "BenchmarkVCFs.INDEL_FP": 1,
+    "BenchmarkVCFs.INDEL_FN": 2,
+    "BenchmarkVCFs.INDEL_Errors": 3,
+    "BenchmarkVCFs.IndelDistributionStats": null,
+    "BenchmarkVCFs.ROCStats": null,
+    "BenchmarkVCFs.SNPSubstitutionStats": null,
+    "BenchmarkVCFs.SimpleSummary": null,
+    "BenchmarkVCFs.igv_session": null,
+    "BenchmarkVCFs.vcfeval_combined_output": null
+}
