@@ -119,6 +119,8 @@ workflow HPVDeepSeek {
             output_basename = output_basename,
             tumor_bam = HPVDeepSeekGenotyping.simplex_bam,
             tumor_bai = HPVDeepSeekGenotyping.simplex_bam_index,
+            integration_bam = HPVDeepSeekGenotyping.simplex_pre_softclip_filter_bam,
+            integration_bai = HPVDeepSeekGenotyping.simplex_pre_softclip_filter_bam_index,
             high_risk_snps_hpv = high_risk_snps_hpv,
             reference = reference,
             hpv16_sublineages = hpv16_sublineages
