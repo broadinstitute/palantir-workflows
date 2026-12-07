@@ -7,7 +7,7 @@
  *   2. that each subsample's feature library comes from the same emulsion as its GEX library.
  * See README.md ("Pre-flight checks") for criteria and outcomes.
  *
- * Always exits 0 for a completed check (--no-fail): the verdict is in the JSON's `status`, which
+ * The script exits 0 for any completed check: the verdict is in the JSON's `status`, which
  * workflows/pipseq_core.nf reads to decide whether DRAGEN may run. Exiting non-zero here would
  * keep Nextflow from publishing the report that explains the problem. Input/usage errors
  * (unreadable FASTQ, malformed barcode list, ...) still exit 1 and fail the task.
@@ -24,8 +24,8 @@ process PREFLIGHT_CHECKS {
 
     input:
         // meta: [supersample_id]
-        // fastq_files: every FASTQ referenced by the fastq list, staged by basename so the
-        // script finds them via --fastq-dir . (whatever paths the CSV itself uses)
+        // fastq_files: every FASTQ referenced by the fastq list, staged by basename next to the
+        // CSV, where the script looks for them (whatever paths the CSV itself uses)
         tuple val(meta), path(fastq_list), path(scrna_barcode_sequence_list), path(fastq_files)
 
     output:
@@ -38,9 +38,10 @@ process PREFLIGHT_CHECKS {
     script:
         def prefix = "${meta.supersample_id}.preflight"
         def lists_dir = '/opt/pipseq_barcode_lists'   // where docker/qc/Dockerfile puts the candidate lists
+        // no --configured-list = DRAGEN's built-in (production) list
         def configured_arg = scrna_barcode_sequence_list.name != 'NO_BARCODE_SEQ_LIST'
             ? "--configured-list ${scrna_barcode_sequence_list}"
-            : "--configured production"
+            : ""
         """
         set -euo pipefail
         for f in ${lists_dir}/pipseq_barcode_sequence.txt ${lists_dir}/whitelist_ealr_crispr_20241217.txt; do
@@ -52,17 +53,12 @@ process PREFLIGHT_CHECKS {
         done
 
         # stdout (verdicts) and stderr (per-library QC lines) both go into the published report
-        PYTHONUNBUFFERED=1 preflight_checks.py check \\
+        PYTHONUNBUFFERED=1 preflight_checks.py \\
             --barcodes production=${lists_dir}/pipseq_barcode_sequence.txt \\
                        ealr=${lists_dir}/whitelist_ealr_crispr_20241217.txt \\
             ${configured_arg} \\
             --fastq-list ${fastq_list} \\
-            --fastq-dir . \\
-            --out-json ${prefix}.json \\
-            --out-tsv ${prefix}_scores.tsv \\
-            --corrected-fastq-list ${prefix}.corrected_fastq_list.csv \\
-            --selected-barcode-list ${prefix}.selected_barcode_list.txt \\
-            --no-fail \\
+            --out-prefix ${prefix} \\
             2>&1 | tee ${prefix}_report.txt
         """
 
