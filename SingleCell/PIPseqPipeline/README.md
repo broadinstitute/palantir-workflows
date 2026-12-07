@@ -18,6 +18,7 @@ Subsamples are identified by `RGSM` in the fastq list. All subsamples are proces
 
 ### Pipeline Workflow
 
+0. **Pre-flight checks** (`PREFLIGHT_CHECKS`, on by default): runs once per supersample before any DRAGEN job and checks from raw R1 reads that the barcode sequence list fits the kit and that each subsample's feature library belongs to its GEX library. By default a problem stops the run before DRAGEN; see [Pre-flight checks](#pre-flight-checks).
 1. **Run DRAGEN scRNA** (`DRAGEN_SCRNA`): runs once per subsample, producing per-subsample metrics, barcode summary, and filtered matrix/barcodes/features files.
 2. **Generate per-subsample QC** (`GENERATE_SUBSAMPLE_QC`): always runs, one invocation per subsample, regardless of whether guide assignment is enabled.
 3. **Concatenate subsamples** (`CONCATENATE`): always runs; merges all subsamples' matrices into one supersample-level AnnData (`.h5ad`) and extracts a CRISPR-features-only AnnData (`.crispr.h5ad`). Handles the single-subsample case automatically. Counts are streamed in bounded row blocks from the `.scRNA.filtered.h5ad` DRAGEN writes for each subsample (after checking it against DRAGEN's `.mtx.gz`), and the merge is done on disk (`anndata.experimental.concat_on_disk`), so peak memory stays at a few GB regardless of how large or how many the subsamples are.
@@ -38,6 +39,7 @@ SingleCell/PIPseqPipeline/
 ├── nextflow_schema.json             # Parameter schema for main.nf (drives the ICA-rendered input form)
 ├── nextflow_schema_simple.json      # Parameter schema for main_simple.nf
 ├── modules/
+│   ├── preflight_checks.nf           # Pre-flight input checks, before DRAGEN
 │   ├── dragen_scrna.nf               # Run DRAGEN scRNA for one subsample
 │   ├── generate_subsample_qc.nf      # Generate per-subsample QC metrics
 │   ├── concatenate.nf                # Concatenate subsamples into a supersample AnnData
@@ -45,12 +47,14 @@ SingleCell/PIPseqPipeline/
 │   ├── purity_based_guide_assignment.nf  # Purity-based guide assignment
 │   └── generate_supersample_qc.nf    # Generate supersample-level QC report
 ├── bin/
+│   ├── preflight_checks.py           # Pre-flight checks (barcode list vs kit, GEX/feature pairing)
 │   ├── generate_subsample_qc.py      # Per-subsample QC metrics script
 │   ├── concatenate_samples.py        # Concatenation script
 │   ├── run_crispat_guide_assignment.py   # CRISPAT guide assignment script
 │   ├── purity_based_guide_assignment.py  # Purity-based guide assignment script
 │   └── generate_supersample_qc.py    # Supersample QC report script
 ├── docker/                          # Dockerfile/build scripts for the qc_container image
+│   └── qc/barcode_lists/             # Pre-flight barcode lists go here before building (not in git)
 ├── stub_test/                       # Example inputs + `-stub-run` test setup
 ├── test/                            # Flat pipeline-inputs JSON for each entrypoint, used by ica_tools/start_analysis.py
 ├── ica_tools/                       # Scripts for publishing/running this pipeline on ICA
@@ -67,7 +71,7 @@ SingleCell/PIPseqPipeline/
 
 - Nextflow (>= 25.10.0 — required by the pinned `nf-schema` validation plugin; requires network access to the Nextflow plugin registry on first run)
 - A DRAGEN container image (`--dragen_container`) — provided by Illumina, not built from this repo; defaults to the official DRAGEN 4.6.2 release image on ICA
-- A QC container image (`--qc_container`) — built from `docker/qc/Dockerfile`, see `docker/SETUP.md`
+- A QC container image (`--qc_container`) — built from `docker/qc/Dockerfile`, see `docker/SETUP.md`. The pre-flight checks need an image that contains the two PIPseq barcode lists (see `docker/qc/barcode_lists/README.md`); with an older image, run with `--run_preflight_checks false`
 - An executor/environment that can run the `container` directive (e.g. Nextflow's k8s executor on ICA, or Docker/Singularity enabled locally via your own config)
 
 There is no bundled Nextflow profile for local/container-less execution — every process declares a `container`, so running for real requires a container-capable executor.
@@ -155,6 +159,8 @@ A few checks that can't be expressed in JSON Schema are enforced separately, rig
 - If `--fastq_list` has any `feature` rows, `--scrna_feature_barcode_reference` must be set (and likewise `--scrna_cell_hashing_reference` for `hashing` rows).
 - `--min_valid_guides` must be `<= --max_valid_guides`.
 
+These only check the parameters. Whether the *data* fits them (barcode list vs kit, which feature library belongs to which GEX library) is checked by the [pre-flight checks](#pre-flight-checks), which read the FASTQs.
+
 ### Command-Line Options
 
 For `main.nf` (`main_simple.nf` shares everything here except `--fastq_list`, which it replaces with the FASTQ-list params described in [Simple single-subsample entrypoint](#simple-single-subsample-entrypoint)):
@@ -176,7 +182,9 @@ For `main.nf` (`main_simple.nf` shares everything here except `--fastq_list`, wh
 - `--run_purity_guide_assignment`: Whether to run purity-based guide assignment (default: `true`)
 - `--use_direct_capture_mode`: Whether to use DRAGEN direct-capture mode for feature barcodes (default: `true`)
 - `--scrna_feature_barcode_reference`: Feature barcode reference CSV for DRAGEN (only needed if the fastq_list has `feature` rows)
-- `--scrna_barcode_sequence_list`: Barcode sequence list CSV for DRAGEN
+- `--scrna_barcode_sequence_list`: Barcode sequence list file for DRAGEN (`--scrna-barcode-sequence-list`). Leave unset for production PIPseq kits, including M1 (DRAGEN then uses its built-in list); set it to the early-access list (`whitelist_ealr_crispr_20241217.txt`) for early-access T100 kits. The pre-flight checks verify this choice.
+- `--run_preflight_checks`: Whether to run the [pre-flight checks](#pre-flight-checks) before DRAGEN (default: `true`)
+- `--preflight_stop_on_problems`: Whether a pre-flight status of `FIXABLE`/`FAIL` stops the run before DRAGEN (default: `true`); if `false`, the problems are only logged as a warning and DRAGEN runs with the inputs as given
 - `--scrna_cell_hashing_reference`: Cell hashing reference CSV for DRAGEN (only needed if the fastq_list has `hashing` rows)
 - `--additional_dragen_args`: Extra raw arguments appended to the DRAGEN command line
 - `--guide_assignment_num_processes`: Number of processes for CRISPAT guide assignment (default: all available cores)
@@ -187,6 +195,7 @@ For `main.nf` (`main_simple.nf` shares everything here except `--fastq_list`, wh
 - `--cpu_generate_supersample_qc` / `--memory_gb_generate_supersample_qc`: Resources for the `GENERATE_SUPERSAMPLE_QC` process (defaults: `8` / `32`)
 - `--cpu_crispat_guide_assignment` / `--memory_gb_crispat_guide_assignment`: Resources for the `CRISPAT_GUIDE_ASSIGNMENT` process (defaults: `8` / `32`)
 - `--cpu_purity_based_guide_assignment` / `--memory_gb_purity_based_guide_assignment`: Resources for the `PURITY_BASED_GUIDE_ASSIGNMENT` process (defaults: `8` / `32`)
+- `--cpu_preflight_checks` / `--memory_gb_preflight_checks`: Resources for the `PREFLIGHT_CHECKS` process (defaults: `1` / `4`; it's single-threaded and needs ~400 MB for an M1 run's 16 libraries)
 - `--outdir`: Output directory (default: `out`)
 - `--help`: Show help message
 
@@ -194,6 +203,12 @@ For `main.nf` (`main_simple.nf` shares everything here except `--fastq_list`, wh
 
 Results are organized under `${params.outdir}/${params.supersample_basename}/`:
 
+- **`preflight/`**: pre-flight check results (only if `--run_preflight_checks true`; published even when the checks stop the run), see [Pre-flight checks](#pre-flight-checks)
+  - `<supersample_id>.preflight_report.txt` — human-readable report
+  - `<supersample_id>.preflight.json` — full machine-readable result
+  - `<supersample_id>.preflight_scores.tsv` — GEX × feature pairing score matrix
+  - `<supersample_id>.preflight.corrected_fastq_list.csv` — only if the status is `FIXABLE` because of swapped feature libraries
+  - `<supersample_id>.preflight.selected_barcode_list.txt` — only if the status is `FIXABLE` because of the wrong barcode list
 - **`<subsample_id>/dragen_output/`**: raw DRAGEN outputs for that subsample (metrics CSV, barcode summary, filtered matrix/barcodes/features)
 - **`<subsample_id>/logs/`**: DRAGEN logs for that subsample
 - **`<subsample_id>/qc/`**: per-subsample QC files
@@ -214,6 +229,83 @@ Results are organized under `${params.outdir}/${params.supersample_basename}/`:
 - **`pipeline_info/`**: Nextflow reports (`timeline.html`, `report.html`, `trace.txt`, `dag.svg`)
 
 A `README.txt` describing this layout is written directly into `${params.outdir}/${params.supersample_basename}/` when the run finishes successfully.
+
+## Pre-flight checks
+
+`PREFLIGHT_CHECKS` (`modules/preflight_checks.nf`, wrapping `bin/preflight_checks.py`) runs once per supersample, before any DRAGEN job. It reads the first ~200,000 R1 reads of each library from the same fastq list DRAGEN gets. A library is all the `expression` rows, or all the `feature` rows, of one `RGSM`; `hashing` rows are ignored. A run takes seconds of CPU. DRAGEN jobs start only after the checks have finished and their result has been accepted.
+
+### Why
+
+Two input mistakes have happened in practice, and DRAGEN gives no warning for either. It finishes successfully, guides map at a normal rate ("CRISPR tag mapping rate" ~0.8–0.9), but almost no feature reads land in called cells ("Fraction of feature reads in passing cells" ~0.001, "Median feature molecules per passing cell" 0):
+
+- **Wrong barcode sequence list.** DRAGEN maps each feature-read barcode to a GEX cell barcode by position in the barcode sequence list. A list that doesn't match the kit puts every feature read into the wrong cell. Production PIPseq kits, including M1, need DRAGEN's built-in list (leave `--scrna_barcode_sequence_list` unset). Some T100 kits are early-access ("ealr") kits that need `whitelist_ealr_crispr_20241217.txt`. Example: a production-kit T100 run (PotC Pilot 14) with the ealr list put 0.0018 of feature reads into cells; with the built-in list, 0.77.
+- **Swapped GEX/feature libraries.** The feature library listed under a subsample comes from another emulsion (swapped tube, plate loaded the wrong way round, sample-sheet/LIMS mistake). Example: in Academic Atlas M1 sample 40163, all 8 sublibraries had their feature libraries reversed within groups of four. Re-paired, 0.96 of feature reads landed in cells.
+
+### How the checks work
+
+The cell barcode is four blocks (8/6/6/8 bp) behind a 0–3 bp stagger. GEX and feature R1 use different linkers (GEX `ATG`/`GAG`/`TCGAG`, feature `TAC`/`CTC`/`CAT`). A read counts as *barcoded* if the linkers are found at some stagger. A feature read doesn't carry its cell's GEX barcode. In each block it carries the "mirror" entry of the barcode list: entry *n−1−i* instead of *i* in a block of *n* entries. DRAGEN translates this using the list it's given, and the check does the same.
+
+Both known lists are always tried. They're baked into the QC container (see `docker/qc/barcode_lists/README.md`):
+
+| Name | File | Entries per block | For |
+|---|---|---|---|
+| `production` | `pipseq_barcode_sequence.txt` (DRAGEN's built-in list) | 96/96/96/96 | production kits, incl. M1 |
+| `ealr` | `whitelist_ealr_crispr_20241217.txt` | 96/96/96/80 | early-access T100 kits |
+
+The ealr list is the production list reversed, with 16 block-4 entries removed. Blocks 1–3 translate identically under both lists. Every block-4 entry translates differently, which is why using the wrong list mis-assigns every feature read.
+
+The "configured" list is the one the run would give DRAGEN: the `--scrna_barcode_sequence_list` file, or `production` if that param isn't set. The file is matched to a known list **by content**, so a renamed copy of the ealr list still counts as `ealr`. A file that matches neither is tried as a third candidate.
+
+For each candidate list, the check computes:
+
+- **Block fit**: per library and block, the fraction of barcoded reads whose entry is in the list. This is ≥ 0.98 when the list fits. A list **doesn't fit** if any block of any library is below **0.9**; for example, a production-kit library under the ealr list drops to ~0.82 in block 4.
+- **Unused entries**: list entries that get less than 10% of a uniform share of their block's reads, pooled over all libraries. An early-access kit under the production list leaves exactly the 16 missing block-4 entries unused. Under the right list this is 0. Only judged with ≥ 50 reads per entry on average.
+- **Pairing score** for each (GEX library, feature library) pair: the fraction of the feature library's translated reads whose barcode is among the GEX library's barcodes. The score is undefined if the feature library has < 1,000 translated reads; undefined never counts as a match. A score **≥ 0.05 is a match**. True pairs score ~0.2–0.8 at the default depth; unrelated pairs, or a true pair under the wrong list, score ~0.000–0.004.
+
+**Choosing the barcode list:** only lists that fit the reads are eligible. If there are feature libraries, the list under which the most GEX libraries have a matching feature library wins. That's the decisive test, because it's exactly what DRAGEN will do with the list. Ties (or GEX-only runs) go to the list with fewer unused entries, then to the configured list.
+
+### Verdicts
+
+**Barcode list:**
+
+| Verdict | Meaning |
+|---|---|
+| `OK` | The configured list is the one the reads need. |
+| `WRONG_BARCODE_LIST` | The reads need another list (problem, fixable). |
+| `OTHER_LIST_FITS_BETTER` | No feature libraries, and the GEX reads fit another list better. Informational only: the list only matters for translating feature barcodes. |
+| `NO_LIST_FITS` | Neither list fits the reads: unknown kit/list, or not PIPseq reads (problem, not fixable). |
+
+**Per subsample** (under the chosen list):
+
+| Verdict | Meaning |
+|---|---|
+| `PASS` | Its own feature library matches, and no other one does. |
+| `SWAPPED` | Its own feature library doesn't match, but exactly one other feature library does. |
+| `MULTIPLE` | More than one feature library matches: pooled/mixed libraries, or the same feature FASTQs listed under several subsamples. |
+| `NO_MATCH` | No feature library in this run matches; the right one isn't in the fastq list. |
+| `READ_STRUCTURE` | The subsample's GEX or feature library has fewer than half of its reads barcoded (wrong read, e.g. R2 listed as R1, or not a PIPseq library). This is checked first. |
+| `NO_FEATURE` | GEX-only subsample; nothing to check. |
+
+`PASS`/`SWAPPED` with a best score below 0.3 is flagged **low**. That can mean a partial mix-up or a very shallow input, but it's expected for large T100 runs at the default depth (~0.25). Low flags are reported but never stop the run.
+
+### Outcomes
+
+| Status | When | Pipeline behavior |
+|---|---|---|
+| `PASS` | No problems (low flags and `OTHER_LIST_FITS_BETTER` allowed) | Logs `Pre-flight checks: PASS` and runs DRAGEN. |
+| `FIXABLE` | Every problem has an unambiguous fix: `WRONG_BARCODE_LIST`, and/or `SWAPPED` subsamples that form a one-to-one re-pairing | **Stops before DRAGEN** (default). The error message lists each problem and its fix; fix files are published under `preflight/`. |
+| `FAIL` | At least one problem without a safe fix: `NO_MATCH`, `MULTIPLE`, `READ_STRUCTURE`, `NO_LIST_FITS`, or swaps that aren't one-to-one | **Stops before DRAGEN** (default). See the per-subsample verdicts in `preflight/`. |
+
+With `--preflight_stop_on_problems false`, `FIXABLE`/`FAIL` only log the same message as a warning, and DRAGEN runs with the inputs as given. The pipeline **never applies a fix by itself**. It reports what to change, and a person decides and re-launches. A swap usually means the sample sheet/LIMS is wrong, and a wrong list means the kit type was recorded wrongly; both are worth reporting back to the lab.
+
+How to act on `FIXABLE`:
+
+- **Wrong barcode list**: the message says which list the reads need. For `ealr`, set `--scrna_barcode_sequence_list` to the early-access list; `preflight/<supersample_id>.preflight.selected_barcode_list.txt` is a copy of it. For `production`, leave `--scrna_barcode_sequence_list` unset.
+- **Swapped libraries**: `preflight/<supersample_id>.preflight.corrected_fastq_list.csv` is your fastq list with each `feature` row's `RGSM` changed to the subsample whose GEX library it matches. Nothing else changes. Use it as `--fastq_list` for the re-run, after checking it against the lab's records.
+
+An input error stops the run regardless of `--preflight_stop_on_problems`: an R1 file that can't be read, a malformed barcode list, or a QC container without the barcode lists. Skip the checks entirely with `--run_preflight_checks false`.
+
+**Limitations:** the checks can only tell whether a feature library belongs to a GEX library that is **in the same run**. A feature library from a different run looks like `NO_MATCH`, and a run where *every* pairing is wrong in a non-one-to-one way is `FAIL` rather than `FIXABLE`. Only the two known lists can be recognized; a new kit type with a new list will show up as `NO_LIST_FITS` until the list is added to the QC container and `bin/preflight_checks.py`. The thresholds were calibrated on PotC Pilots 14/19 and Academic Atlas M1 samples; `bin/preflight_checks.py`'s docstring has the full reference values. The check runs at a fixed depth of 200,000 reads per library. The script supports more (`--reads`, useful for shallow T100 runs with low flags), but the pipeline doesn't expose it as a param.
 
 ## CRISPR Guide Assignment
 
@@ -249,6 +341,12 @@ nextflow run main.nf ... -resume
 ```
 
 ## Troubleshooting
+
+**Error**: `Pre-flight checks: FIXABLE` or `Pre-flight checks: FAIL` before any DRAGEN job
+- **Solution**: The inputs don't match the reads (wrong barcode list and/or GEX/feature libraries paired wrongly). The message lists each problem and, for `FIXABLE`, the fix; the full report is in `<outdir>/<supersample_basename>/preflight/`. See [Pre-flight checks](#pre-flight-checks).
+
+**Error**: `/opt/pipseq_barcode_lists/... not found in the QC container`
+- **Solution**: The `qc_container` image predates the pre-flight checks. Rebuild it with the barcode lists (`docker/qc/barcode_lists/README.md`), or run with `--run_preflight_checks false`.
 
 **Error**: `ModuleNotFoundError` / missing Python package inside a process
 - **Solution**: The package needs to be added to `docker/qc/Dockerfile` (or `docker/qc/requirements.txt`) and the `qc_container` image rebuilt/pushed — pipeline processes run inside the container, not your local environment.

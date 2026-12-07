@@ -5,7 +5,7 @@
 Similar to WDL's `runtime.docker` attribute, Nextflow allows you to specify Docker containers at the **process level** via the `container` directive.
 
 This pipeline uses **two** container images:
-- **`qc_container`** (built from `docker/qc/Dockerfile` in this directory): used by `GENERATE_SUBSAMPLE_QC`, `CONCATENATE`, `CRISPAT_GUIDE_ASSIGNMENT`, `PURITY_BASED_GUIDE_ASSIGNMENT`, and `GENERATE_SUPERSAMPLE_QC`. Bundles pandas/scanpy/anndata/matplotlib plus CRISPAT (installed via git clone + pip, not conda) for CRISPAT-based guide assignment; the purity-based method only needs scanpy/numpy/pandas.
+- **`qc_container`** (built from `docker/qc/Dockerfile` in this directory): used by `PREFLIGHT_CHECKS`, `GENERATE_SUBSAMPLE_QC`, `CONCATENATE`, `CRISPAT_GUIDE_ASSIGNMENT`, `PURITY_BASED_GUIDE_ASSIGNMENT`, and `GENERATE_SUPERSAMPLE_QC`. Bundles pandas/scanpy/anndata/matplotlib plus CRISPAT (installed via git clone + pip, not conda) for CRISPAT-based guide assignment; the purity-based method only needs scanpy/numpy/pandas. It also contains the two PIPseq barcode sequence lists the pre-flight checks compare the reads against, at `/opt/pipseq_barcode_lists/`. They're vendor files, so they're **not in git** (this repo is public). Copy them into `qc/barcode_lists/` before building; `qc/barcode_lists/README.md` says where to get them. Both the Dockerfile and `build_and_push.sh` verify their md5s.
 - **`dragen_container`**: used by `DRAGEN_SCRNA`. This is an Illumina-provided DRAGEN image, not built from anything in this repository.
 
 `--qc_container` is a **required** parameter with no default. `--dragen_container` defaults to the official DRAGEN 4.6.2 release image (set in `nextflow.config`); pass it only to use a different DRAGEN build.
@@ -17,9 +17,10 @@ docker/
 ├── README.md              # This file
 ├── SETUP.md               # Build/push guide for the qc image
 ├── build_and_push.sh      # Script to build and push the qc image to ECR
-└── qc/
+└── qc/                    # Build context for the qc image
     ├── Dockerfile         # qc_container image definition
-    └── requirements.txt   # Additional pip-only Python dependencies
+    ├── requirements.txt   # Additional pip-only Python dependencies
+    └── barcode_lists/     # Pre-flight barcode lists, copied in before building (gitignored; see its README.md)
 ```
 
 ## Quick Comparison: WDL vs Nextflow
