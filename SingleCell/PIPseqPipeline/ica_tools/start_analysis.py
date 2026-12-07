@@ -5,15 +5,25 @@ export_pipeline_to_ica.py.
 
 Prompts for which ICA project to run in, which already-imported PIPseq pipeline to run
 (flagging whichever one's commit matches the current git HEAD), and which of the
-test/test_inputs_main.json / test/test_inputs_main_simple.json input files to submit.
+test/test_inputs_main.json / test/test_inputs_main_simple.json input files to submit -- or
+submits any other inputs file of the same shape given via --inputs (e.g. test/m1_000005701010.json,
+a full-size real sample). The analysis is named pipseq_test_run_<commit> for the built-in test
+inputs, or pipseq_<inputs file name>_<commit> for --inputs (e.g. pipseq_m1_000005701010_<commit>).
 
 File/folder inputs in those JSON files are given as project-relative paths (matching how
 they appear in the ICA project's data tree) rather than ICA data IDs -- this script resolves
 each one to its `fil.<hash>`/`fol.<hash>` ID by fetching the chosen pipeline's live input form
 from ICA (which is what already declares which fields are data fields) before submitting.
 
+Also picks the analysis storage size (ICA's "Small"/"Medium"/"Large"/... presets, which bound
+the disk space for downloaded inputs, work files and outputs) -- either via --storage-size or,
+if omitted, interactively, with the pipeline's own default storage flagged. Pipelines are
+registered with "Small" (1.2TB) by default, which isn't enough for large inputs: e.g. a
+full-size run with ~3.3TB of FASTQs needs "Large" (7.2TB), or ICA fails while downloading the
+inputs ("Internal task downloader failed" / "No space left on device").
+
 Usage:
-    python3 start_analysis.py [--dry-run]
+    python3 start_analysis.py [--inputs <inputs.json>] [--storage-size <name>] [--dry-run]
 """
 
 import argparse
@@ -53,6 +63,29 @@ def list_pipseq_pipelines(api_key, project_id):
     pipelines = [item['pipeline'] for item in response.json()['items'] if item['pipeline']['code'].startswith(PIPELINE_NAME_PREFIX)]
     pipelines.sort(key=lambda p: p['timeCreated'], reverse=True)
     return pipelines
+
+
+def list_analysis_storages(api_key):
+    """Returns ICA's analysis storage presets as a list of {'id', 'name', 'description'} dicts."""
+    headers = {
+        'X-API-Key': api_key,
+        'Accept': 'application/vnd.illumina.v3+json',
+    }
+    response = requests.get(f'{API_URL}/analysisStorages', headers=headers)
+    response.raise_for_status()
+    return [
+        {'id': item['id'], 'name': item['name'], 'description': item.get('description', '')}
+        for item in response.json()['items']
+    ]
+
+
+def find_analysis_storage(storages, name):
+    """Looks up a storage preset by (case-insensitive) name; raises ValueError if there's no such preset."""
+    for storage in storages:
+        if storage['name'].lower() == name.lower():
+            return storage
+    valid_names = ', '.join(storage['name'] for storage in storages)
+    raise ValueError(f'Unknown storage size "{name}" -- valid sizes are: {valid_names}')
 
 
 def load_input_form_field_types(api_key, project_id, pipeline_id):
@@ -125,7 +158,8 @@ def build_input_form_fields(api_key, project_id, field_types, inputs):
     return fields
 
 
-def start_analysis(api_key, project_id, pipeline_id, user_reference, fields):
+def start_analysis(api_key, project_id, pipeline_id, user_reference, fields, analysis_storage_id=None):
+    """Submits the analysis. If analysis_storage_id is None, ICA uses the pipeline's default storage."""
     headers = {
         'X-API-Key': api_key,
         'Content-Type': 'application/vnd.illumina.v4+json',
@@ -138,16 +172,38 @@ def start_analysis(api_key, project_id, pipeline_id, user_reference, fields):
             'fields': fields,
         },
     }
+    if analysis_storage_id is not None:
+        body['analysisStorageId'] = analysis_storage_id
     return requests.post(f'{API_URL}/projects/{project_id}/analysis:nextflowJson', headers=headers, json=body)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--dry-run', action='store_true', help='Resolve data paths to IDs and print the request payload without starting the analysis')
+    parser.add_argument('--inputs', help='Inputs JSON file to submit (flat {field: value} map, same shape as test/test_inputs_main.json), instead of choosing one of the built-in test inputs interactively. Must match the chosen pipeline\'s entrypoint.')
+    parser.add_argument('--storage-size', help='ICA analysis storage size to run with (e.g. Small, Medium, Large, XLarge; case-insensitive). Prompted for interactively if omitted.')
     args = parser.parse_args()
 
     api_key = load_api_key()
     current_commit_id = get_current_commit_id()
+
+    # Validate --inputs and --storage-size up front, so a typo fails before any of the interactive prompts.
+    inputs = None
+    if args.inputs is not None:
+        try:
+            with open(args.inputs) as f:
+                inputs = json.load(f)
+        except (OSError, json.JSONDecodeError) as e:
+            print(f'ERROR: could not read --inputs file: {e}')
+            sys.exit(1)
+    storages = list_analysis_storages(api_key)
+    storage = None
+    if args.storage_size is not None:
+        try:
+            storage = find_analysis_storage(storages, args.storage_size)
+        except ValueError as e:
+            print(f'ERROR: {e}')
+            sys.exit(1)
 
     project_names = list(PROJECT_NAMES_AND_IDS.keys())
     project_choice = prompt_choice('Which ICA project do you want to start the test run in?', project_names)
@@ -169,12 +225,27 @@ def main():
     pipeline = pipelines[pipeline_choice]
     pipeline_id = pipeline['id']
 
-    input_file_names = list(TEST_INPUT_FILES.keys())
-    input_file_choice = prompt_choice('Which input file do you want to use?', input_file_names)
-    if input_file_choice is None:
-        sys.exit(0)
-    with open(TEST_INPUT_FILES[input_file_names[input_file_choice]]) as f:
-        inputs = json.load(f)
+    if inputs is None:
+        input_file_names = list(TEST_INPUT_FILES.keys())
+        input_file_choice = prompt_choice('Which input file do you want to use?', input_file_names)
+        if input_file_choice is None:
+            sys.exit(0)
+        with open(TEST_INPUT_FILES[input_file_names[input_file_choice]]) as f:
+            inputs = json.load(f)
+        run_label = 'test_run'
+    else:
+        run_label = os.path.splitext(os.path.basename(args.inputs))[0]
+
+    if storage is None:
+        default_storage_id = (pipeline.get('analysisStorage') or {}).get('id')
+        storage_labels = [
+            f"{s['name']} ({s['description']})" + (' <- pipeline default' if s['id'] == default_storage_id else '')
+            for s in storages
+        ]
+        storage_choice = prompt_choice('Which analysis storage size do you want to use?', storage_labels)
+        if storage_choice is None:
+            sys.exit(0)
+        storage = storages[storage_choice]
 
     print('')
     try:
@@ -185,7 +256,7 @@ def main():
         print(f'ERROR: {e}')
         sys.exit(1)
 
-    user_reference = f"pipseq_test_run_{current_commit_id[:7]}"
+    user_reference = f"pipseq_{run_label}_{current_commit_id[:7]}"
 
     if args.dry_run:
         print('Dry run -- would submit the following analysis:')
@@ -193,12 +264,15 @@ def main():
             'projectId': project_id,
             'pipelineId': pipeline_id,
             'userReference': user_reference,
+            'analysisStorageId': storage['id'],
+            'analysisStorage': f"{storage['name']} ({storage['description']})",
             'inputFormValues': {'fields': fields},
         }, indent=2))
         return
 
-    print(f'Starting analysis "{user_reference}" for pipeline {pipeline["code"]} in project {project_names[project_choice]}...')
-    response = start_analysis(api_key, project_id, pipeline_id, user_reference, fields)
+    print(f'Starting analysis "{user_reference}" for pipeline {pipeline["code"]} in project {project_names[project_choice]} '
+          f'with {storage["name"]} ({storage["description"]}) storage...')
+    response = start_analysis(api_key, project_id, pipeline_id, user_reference, fields, analysis_storage_id=storage['id'])
     if not response.ok:
         print(f'ERROR: failed to start analysis (HTTP {response.status_code}): {response.json().get("detail", response.text)}')
         sys.exit(1)
