@@ -58,6 +58,29 @@
                 }
             }
         },
+        "preflight_options": {
+            "title": "Pre-flight check options",
+            "type": "object",
+            "description": "Input plausibility checks run from raw R1 reads before DRAGEN",
+            "default": "",
+            "fa_icon": "fas fa-plane-departure",
+            "properties": {
+                "run_preflight_checks": {
+                    "type": "boolean",
+                    "description": "Whether to run the pre-flight input checks before DRAGEN",
+                    "default": true,
+                    "help_text": "Reads ~200k R1 reads per library and checks that the barcode sequence list DRAGEN will use fits the kit (production vs early-access T100 'ealr' kits) and that each subsample's feature library comes from the same emulsion as its GEX library. See README.md, 'Pre-flight checks'.",
+                    "fa_icon": "fas fa-toggle-on"
+                },
+                "preflight_stop_on_problems": {
+                    "type": "boolean",
+                    "description": "Stop the run before DRAGEN if the pre-flight checks find a problem",
+                    "default": true,
+                    "help_text": "If true (default), a pre-flight status of FIXABLE or FAIL stops the run before any DRAGEN job starts, with the problems and suggested fixes in the error message and in <outdir>/<supersample_basename>/preflight/. If false, the problems are logged as a warning and DRAGEN runs with the inputs as configured. Fixes are never applied automatically.",
+                    "fa_icon": "fas fa-hand-paper"
+                }
+            }
+        },
         "dragen_options": {
             "title": "DRAGEN scRNA options",
             "type": "object",
@@ -109,9 +132,9 @@
                 "scrna_barcode_sequence_list": {
                     "type": "string",
                     "format": "file-path",
-                    "mimetype": "text/csv",
+                    "mimetype": "text/plain",
                     "description": "Barcode sequence list file for DRAGEN (optional)",
-                    "help_text": "CSV file passed to DRAGEN's --scrna-barcode-sequence-list.",
+                    "help_text": "Text file passed to DRAGEN's --scrna-barcode-sequence-list. Leave unset for production PIPseq kits (incl. M1): DRAGEN then uses its built-in list. Early-access T100 kits need the 'ealr' list (whitelist_ealr_crispr_20241217.txt). The pre-flight checks verify this choice against the reads.",
                     "fa_icon": "fas fa-list"
                 },
                 "scrna_cell_hashing_reference": {
@@ -297,6 +320,20 @@
                     "default": 32,
                     "fa_icon": "fas fa-memory",
                     "minimum": 1
+                },
+                "cpu_preflight_checks": {
+                    "type": "integer",
+                    "description": "Number of CPUs for the PREFLIGHT_CHECKS process",
+                    "default": 1,
+                    "fa_icon": "fas fa-microchip",
+                    "minimum": 1
+                },
+                "memory_gb_preflight_checks": {
+                    "type": "integer",
+                    "description": "Memory in GB for the PREFLIGHT_CHECKS process",
+                    "default": 4,
+                    "fa_icon": "fas fa-memory",
+                    "minimum": 1
                 }
             }
         },
@@ -320,6 +357,9 @@
     "allOf": [
         {
             "$ref": "#/definitions/input_output_options"
+        },
+        {
+            "$ref": "#/definitions/preflight_options"
         },
         {
             "$ref": "#/definitions/dragen_options"

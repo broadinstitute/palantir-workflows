@@ -160,6 +160,22 @@
     },
     {
       "type": "checkbox",
+      "id": "run_preflight_checks",
+      "helpText": "Check barcode list vs kit and GEX/feature library pairing from R1 reads before DRAGEN",
+      "minValues": 1,
+      "maxValues": 1,
+      "value": true
+    },
+    {
+      "type": "checkbox",
+      "id": "preflight_stop_on_problems",
+      "helpText": "Stop before DRAGEN if the pre-flight checks find a problem (otherwise only warn)",
+      "minValues": 1,
+      "maxValues": 1,
+      "value": true
+    },
+    {
+      "type": "checkbox",
       "id": "run_crispat_guide_assignment",
       "minValues": 1,
       "maxValues": 1,
@@ -296,6 +312,22 @@
       "minValues": 1,
       "maxValues": 1,
       "value": 32,
+      "min": 1
+    },
+    {
+      "type": "integer",
+      "id": "cpu_preflight_checks",
+      "minValues": 1,
+      "maxValues": 1,
+      "value": 1,
+      "min": 1
+    },
+    {
+      "type": "integer",
+      "id": "memory_gb_preflight_checks",
+      "minValues": 1,
+      "maxValues": 1,
+      "value": 4,
       "min": 1
     },
     {

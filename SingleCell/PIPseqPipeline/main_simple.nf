@@ -35,6 +35,8 @@ params.qc_container = null             // QC container image
 params.use_direct_capture_mode = true       // Whether to use direct capture mode in DRAGEN
 params.guide_assignment_num_processes = null  // Number of processes for guide assignment (default: all available cores)
 params.additional_dragen_args = null        // Optional additional arguments to pass to DRAGEN command line
+params.run_preflight_checks = true          // Whether to run the pre-flight input checks before DRAGEN
+params.preflight_stop_on_problems = true    // Whether a pre-flight problem stops the run before DRAGEN
 
 // Help message
 def helpMessage() {
@@ -70,9 +72,16 @@ def helpMessage() {
                                                    (requires --scrna_cell_hashing_reference)
       --use_direct_capture_mode          Whether to use direct capture mode in DRAGEN (default: ${params.use_direct_capture_mode})
       --scrna_feature_barcode_reference  Feature barcode reference file for DRAGEN (required if feature FASTQs are given)
-      --scrna_barcode_sequence_list      Barcode sequence list file for DRAGEN (optional)
+      --scrna_barcode_sequence_list      Barcode sequence list file for DRAGEN (optional; leave unset for production
+                                         kits incl. M1, set to the 'ealr' list for early-access T100 kits)
       --scrna_cell_hashing_reference     Cell hashing reference file for DRAGEN (required if hashing FASTQs are given)
       --additional_dragen_args           Additional arguments to pass to DRAGEN command line (optional string)
+
+    Pre-flight checks (see README.md, "Pre-flight checks"):
+      --run_preflight_checks        Check barcode list vs kit and GEX/feature pairing from R1 reads before
+                                    DRAGEN (default: ${params.run_preflight_checks})
+      --preflight_stop_on_problems  Stop before DRAGEN if the checks find a problem; if false, only warn
+                                    (default: ${params.preflight_stop_on_problems})
 
     Optional arguments:
       --run_crispat_guide_assignment  Whether to run CRISPAT guide assignment (default: ${params.run_crispat_guide_assignment})

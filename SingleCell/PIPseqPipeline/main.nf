@@ -34,6 +34,8 @@ params.qc_container = null             // QC container image
 params.use_direct_capture_mode = true       // Whether to use direct capture mode in DRAGEN
 params.guide_assignment_num_processes = null  // Number of processes for guide assignment (default: all available cores)
 params.additional_dragen_args = null        // Optional additional arguments to pass to DRAGEN command line
+params.run_preflight_checks = true          // Whether to run the pre-flight input checks before DRAGEN
+params.preflight_stop_on_problems = true    // Whether a pre-flight problem stops the run before DRAGEN
 
 // Recognized RGTY values in --fastq_list (see helpMessage() below)
 def VALID_RGTY = ['expression', 'feature', 'hashing']
@@ -63,7 +65,8 @@ def helpMessage() {
       --dragen_container                 Container image for DRAGEN execution (default: official DRAGEN 4.6.2 image)
       --use_direct_capture_mode          Whether to use direct capture mode in DRAGEN (default: ${params.use_direct_capture_mode})
       --scrna_feature_barcode_reference  Feature barcode reference file for DRAGEN (required if fastq_list has RGTY=feature rows)
-      --scrna_barcode_sequence_list      Barcode sequence list file for DRAGEN (optional)
+      --scrna_barcode_sequence_list      Barcode sequence list file for DRAGEN (optional; leave unset for production
+                                         kits incl. M1, set to the 'ealr' list for early-access T100 kits)
       --scrna_cell_hashing_reference     Cell hashing reference file for DRAGEN (required if fastq_list has RGTY=hashing rows)
       --additional_dragen_args           Additional arguments to pass to DRAGEN command line (optional string)
 
@@ -72,6 +75,12 @@ def helpMessage() {
       - RGSM values represent subsample IDs
       - RGTY indicates readgroup type: ${VALID_RGTY.join(', ')}
       - All rows with the same RGSM belong to the same subsample
+
+    Pre-flight checks (see README.md, "Pre-flight checks"):
+      --run_preflight_checks        Check barcode list vs kit and GEX/feature pairing from R1 reads before
+                                    DRAGEN (default: ${params.run_preflight_checks})
+      --preflight_stop_on_problems  Stop before DRAGEN if the checks find a problem; if false, only warn
+                                    (default: ${params.preflight_stop_on_problems})
 
     Optional arguments:
       --run_crispat_guide_assignment  Whether to run CRISPAT guide assignment (default: ${params.run_crispat_guide_assignment})
@@ -83,6 +92,8 @@ def helpMessage() {
       --help                     Show this help message
 
     Behavior:
+      - Runs pre-flight checks on the fastq_list's R1 reads (unless --run_preflight_checks false) and, by
+        default, stops before DRAGEN if they find a problem -- report in outdir/<supersample_basename>/preflight/
       - Runs DRAGEN scRNA for each subsample
       - Concatenates all subsamples into a supersample AnnData (handles single subsample case automatically) -- always runs
       - Runs CRISPAT guide assignment on the concatenated CRISPR features -- only if --run_crispat_guide_assignment is true
