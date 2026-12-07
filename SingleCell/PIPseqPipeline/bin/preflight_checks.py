@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""dragen_pre_flight_checks.py: check PIPseq runs with feature (CRISPR/guide) libraries from raw R1
+"""preflight_checks.py: check PIPseq runs with feature (CRISPR/guide) libraries from raw R1
 reads, before DRAGEN runs. Two checks:
 
   1. BARCODE LIST: does the barcode sequence list DRAGEN will use match the kit? (production kits
      need DRAGEN's built-in list, early-access T100 kits need the "ealr" list)
   2. PAIRING: is each feature library paired with the GEX library from the same emulsion?
 
-Python 3.8+, standard library only. Run with `python3 -I` (FASTQs are untrusted data).
-(Formerly tools/pipseq_feature_match.py, which only did check 2 and still exists as a thin wrapper.)
+Python 3.8+, standard library only. Run with `python3 -I` when running it by hand next to
+untrusted FASTQs. In the PIPseq pipeline this runs as the PREFLIGHT_CHECKS process
+(modules/preflight_checks.nf), before DRAGEN_SCRNA; see "INTEGRATION" below and README.md.
+(Originally dragen_pre_flight_checks.py, which grew out of tools/pipseq_feature_match.py.)
 
 ==================================================================================================
 WHY THIS EXISTS
@@ -176,12 +178,15 @@ OVERALL STATUS AND EXIT CODES
     (error)   1     usage or input error (missing file, bad list format, no GEX libraries).
 --no-fail makes PASS/FIXABLE/FAIL all exit 0 (read `status` from the JSON instead).
 
-Fix outputs are written only when status is PASS or FIXABLE, and then always (even if identical
-to the input), so a pipeline can use them unconditionally:
-  * --selected-barcode-list FILE: a copy of the selected list file.
+Fix outputs are written only when status is FIXABLE, and only the ones that fix something (so
+their presence alone says what has to change):
+  * --selected-barcode-list FILE: a copy of the selected list file (barcode list verdict
+    WRONG_BARCODE_LIST only).
   * --corrected-fastq-list FILE (check mode): the FASTQ list with each feature row's RGSM set to
     the subsample of the GEX library it matches. Nothing else changes: same columns, order and
-    line endings. Requires every checked subsample to be PASS/SWAPPED and one-to-one.
+    line endings. Written only if every checked subsample is PASS/SWAPPED, the pairing is
+    one-to-one, and at least one subsample is SWAPPED.
+The JSON's `fixes` (and the "fix:" lines on stdout) say in words what to change.
 A swap or a wrong list is still worth reporting to the lab: a swap usually means the sample
 sheet/LIMS is wrong; a wrong list means the kit type was recorded wrongly.
 
@@ -189,17 +194,22 @@ sheet/LIMS is wrong; a wrong list means the kit type was recorded wrongly.
 USAGE
 ==================================================================================================
 --barcodes takes one or more NAME=PATH (or just PATH; the name is then the file name without
-extension). --configured NAME is the list the run is set up to use (the one that would be passed to
-DRAGEN; DRAGEN's default = the production list). Default: the first --barcodes entry.
+extension). The list the run is set up to use (the one that would be passed to DRAGEN; DRAGEN's
+default = the production list) is given either by name, --configured NAME (default: the first
+--barcodes entry), or as a file, --configured-list PATH: if that file has the same blocks as one
+of the --barcodes lists, that list counts as configured (so a user-supplied copy of the ealr list
+is recognized as "ealr" whatever it is called); otherwise it is added as one more candidate, named
+after its file.
 
 1) Check a DRAGEN FASTQ list (the PIPseq pipeline's `--fastq_list` CSV; columns RGID, RGSM, RGTY,
    Read1File[, Read2File, ...]; RGTY expression|feature|hashing, case-insensitive; hashing rows
-   are ignored). Read1File paths are resolved as given, then relative to --fastq-dir (default: the
-   CSV's directory), then by basename in --fastq-dir (ICA/Nextflow stage files by basename).
+   are ignored, as are rows with an empty RGSM, RGTY or Read1File, like the pipeline does).
+   Read1File paths are resolved as given, then relative to --fastq-dir (default: the CSV's
+   directory), then by basename in --fastq-dir (ICA/Nextflow stage files by basename).
 
-     python3 -I dragen_pre_flight_checks.py check \\
+     python3 -I preflight_checks.py check \\
          --barcodes production=pipseq_barcode_sequence.txt ealr=whitelist_ealr_crispr_20241217.txt \\
-         --configured production \\
+         [--configured production | --configured-list my_list.txt] \\
          --fastq-list fastq_list.csv [--fastq-dir .] \\
          [--reads 200000] [--min-score 0.05] [--warn-score 0.3] \\
          [--out-tsv scores.tsv] [--out-json result.json] \\
@@ -208,7 +218,7 @@ DRAGEN; DRAGEN's default = the production list). Default: the first --barcodes e
 2) Explicit files (any number of each). Comma-separate several R1 files of one library (lanes, or
    GEX wells of one sample, e.g. the 4 GEX wells + 1 feature library of a T100 run):
 
-     python3 -I dragen_pre_flight_checks.py match \\
+     python3 -I preflight_checks.py match \\
          --barcodes production=pipseq_barcode_sequence.txt ealr=whitelist_ealr_crispr_20241217.txt \\
          --gex S=gexA_R1.fq.gz,gexB_R1.fq.gz,gexC_R1.fq.gz,gexD_R1.fq.gz --feat S=feat_R1.fq.gz \\
          [--configured NAME] [--reads N] [--out-tsv ...] [--out-json ...] [--selected-barcode-list ...]
@@ -218,7 +228,7 @@ DRAGEN; DRAGEN's default = the production list). Default: the first --barcodes e
 
 3) Print the feature->GEX translation of a list (debugging):
 
-     python3 -I dragen_pre_flight_checks.py table --barcodes pipseq_barcode_sequence.txt
+     python3 -I preflight_checks.py table --barcodes pipseq_barcode_sequence.txt
 
 ==================================================================================================
 OUTPUTS
@@ -242,7 +252,7 @@ OUTPUTS
        "scores_by_list": {name: {gex: {feat: score}}},
        "subsamples": {rgsm: {"verdict", "own_feature", "own_score", "best_feature", "best_score",
                              "matches", "low", "reason"?}},
-       "problems": [str, ...], "status": "PASS"|"FIXABLE"|"FAIL",
+       "problems": [str, ...], "fixes": [str, ...], "status": "PASS"|"FIXABLE"|"FAIL",
        "corrected_fastq_list": path|null, "selected_barcode_list_file": path|null}
     Library names are "<name>:gex" / "<name>:feat"; scores and subsamples use bare names.
 
@@ -252,25 +262,24 @@ Two lists x 16 libraries (8 subsamples, .fastq.gz, 200k reads each): 5.6 s singl
 libraries are held at once). Pilot 14 (10 R1 files, 2 libraries) at 1.6M reads: 3 s.
 
 ==================================================================================================
-INTEGRATION NOTES FOR A NEXTFLOW PIPELINE
+INTEGRATION (how the PIPseq pipeline runs this: modules/preflight_checks.nf)
 ==================================================================================================
-  * Run once per supersample, before DRAGEN, on the same FASTQ list CSV and staged FASTQs DRAGEN
-    will get. Only R1 files are read, and reading stops after --reads reads per library (a
-    .fastq.gz isn't decompressed in full).
-  * Ship both lists with the pipeline (production = copy of DRAGEN's built-in list, ealr) and
-    always pass both via --barcodes; set --configured to the list the run would otherwise use.
-  * On status FIXABLE: run DRAGEN with --selected-barcode-list's file as
-    --scrna-barcode-sequence-list and --corrected-fastq-list as the FASTQ list. (Passing the
-    production list explicitly is the same as DRAGEN's default.) Or stop and ask a human; both are
-    reasonable, but report the fix either way.
-  * On FAIL: stop; the JSON's `problems` and `subsamples` say why.
-  * Exit code 3 (FIXABLE) is non-zero: either allow it in the process (e.g. `|| [ $? -eq 3 ]`
-    in the script block) or use --no-fail and branch on `status` in the JSON.
+  * Runs once per supersample, before DRAGEN, on the same FASTQ list CSV DRAGEN gets, with that
+    CSV's FASTQs staged into the task directory (--fastq-dir .). Only R1 files are read, and
+    reading stops after --reads reads per library (a .fastq.gz isn't decompressed in full).
+  * Both candidate lists are baked into the QC container (production = copy of DRAGEN's built-in
+    list, ealr; see docker/qc/barcode_lists/README.md) and always passed via --barcodes. The run's
+    --scrna_barcode_sequence_list, if set, is passed as --configured-list; otherwise
+    --configured production (DRAGEN's default).
+  * Runs with --no-fail; the pipeline reads `status` from the JSON. On PASS, DRAGEN runs as
+    configured. On FIXABLE/FAIL the pipeline stops before DRAGEN (--preflight_stop_on_problems
+    true, the default) or logs a warning and runs DRAGEN as configured (false). It never applies
+    the fixes itself: the published report, `fixes`, and fix files say what to change for a re-run.
   * One GEX + one feature (T100) works the same way: a 1x1 matrix. Several GEX wells of one sample
     sharing one feature library: put them under one RGSM (check mode) or one NAME (match mode).
   * GEX-only runs: the list check still runs (OTHER_LIST_FITS_BETTER is informational); status
     PASS.
-  * Publish --out-json/--out-tsv as QC.
+  * --out-json/--out-tsv and stdout/stderr are published under <supersample_basename>/preflight/.
 
 ==================================================================================================
 PROVENANCE
@@ -547,6 +556,41 @@ def choose_list(results, configured, has_feat):
     return best, ("WRONG_BARCODE_LIST" if has_feat else "OTHER_LIST_FITS_BETTER"), evidence
 
 
+PRODUCTION_LIST_NAME = "production"   # the --barcodes name of DRAGEN's built-in list
+
+
+def barcode_list_fix(name, path):
+    """Human-readable fix for WRONG_BARCODE_LIST, phrased for the PIPseq pipeline's params."""
+    if name == PRODUCTION_LIST_NAME:
+        return ("use DRAGEN's built-in (production) barcode list: leave --scrna_barcode_sequence_list "
+                "unset (DRAGEN option --scrna-barcode-sequence-list not given)")
+    return (f"pass the '{name}' barcode list ({os.path.basename(path)}) as --scrna_barcode_sequence_list "
+            f"(DRAGEN option --scrna-barcode-sequence-list)")
+
+
+def resolve_configured(lists, configured, configured_list):
+    """--configured NAME or --configured-list PATH -> name of the configured list (may add a list).
+    A --configured-list file whose blocks equal a known list's is that list; otherwise it's added
+    as a new candidate named after its file."""
+    if configured_list is None:
+        configured = configured or next(iter(lists))
+        if configured not in lists:
+            raise ValueError(f"--configured {configured!r} is not one of the --barcodes names {list(lists)}")
+        return configured
+    blocks = read_barcode_list(configured_list)
+    for name, (_, b) in lists.items():
+        if b == blocks:
+            print(f"configured list {configured_list} has the same entries as list {name}", file=sys.stderr)
+            return name
+    name = os.path.splitext(os.path.basename(configured_list))[0] or "configured"
+    while name in lists:
+        name += "_configured"
+    print(f"configured list {configured_list} matches none of {list(lists)}; added as candidate {name}",
+          file=sys.stderr)
+    lists[name] = (configured_list, blocks)
+    return name
+
+
 # ------------------------------------------------------------------------------------ fastq list --
 def load_fastq_list(path, fastq_dir):
     with open(path, "rb") as fh:
@@ -569,6 +613,9 @@ def load_fastq_list(path, fastq_dir):
 
     libs = collections.OrderedDict()  # (rgsm, type) -> [R1 paths]
     for r in rows:
+        # skip incomplete/blank rows (main.nf drops them too, so DRAGEN never sees them)
+        if not all((r.get(c) or "").strip() for c in ("RGSM", "RGTY", "Read1File")):
+            continue
         ty = r["RGTY"].strip().lower()
         if ty not in ("expression", "feature"):
             continue
@@ -584,7 +631,7 @@ def write_corrected(path, fields, rows, crlf, assignment):
         w.writeheader()
         for r in rows:
             r = dict(r)
-            if r["RGTY"].strip().lower() == "feature" and r["RGSM"].strip() in assignment:
+            if (r.get("RGTY") or "").strip().lower() == "feature" and (r.get("RGSM") or "").strip() in assignment:
                 r["RGSM"] = assignment[r["RGSM"].strip()]
             w.writerow(r)
 
@@ -672,22 +719,31 @@ def run(libs, pairs, args, lists, configured, fastq_list=None):
             fixable = False
     status = "PASS" if not problems else ("FIXABLE" if fixable else "FAIL")
 
+    # ---- fixes (status FIXABLE only): in words, plus fix files for the ones that apply
+    fixes = []
+    moved = {k: s for k, s in (assignment or {}).items() if k != s}
     corrected = selected_file = None
-    if status != "FAIL":
-        if fastq_list and args.corrected_fastq_list and assignment is not None:
-            fields, rows, crlf = fastq_list
-            write_corrected(args.corrected_fastq_list, fields, rows, crlf, assignment)
-            corrected = args.corrected_fastq_list
-            moved = {k: s for k, s in assignment.items() if k != s}
-            print(f"wrote corrected FASTQ list {corrected}" + (f": feature rows reassigned {moved}" if moved else " (unchanged)"))
-        if args.selected_barcode_list and sel is not None:
-            shutil.copyfile(lists[sel][0], args.selected_barcode_list)
-            selected_file = args.selected_barcode_list
-            print(f"wrote selected barcode list {selected_file} ({sel})")
-    elif args.corrected_fastq_list or args.selected_barcode_list:
+    if status == "FIXABLE":
+        if list_verdict == "WRONG_BARCODE_LIST":
+            fixes.append(barcode_list_fix(sel, lists[sel][0]))
+            if args.selected_barcode_list:
+                shutil.copyfile(lists[sel][0], args.selected_barcode_list)
+                selected_file = args.selected_barcode_list
+                print(f"wrote selected barcode list {selected_file} ({sel})")
+        if moved:
+            fixes.append("re-pair the FASTQ list: set the RGSM of the feature rows currently under "
+                         + ", ".join(f"{k} to {s}" for k, s in moved.items()))
+            if fastq_list and args.corrected_fastq_list:
+                fields, rows, crlf = fastq_list
+                write_corrected(args.corrected_fastq_list, fields, rows, crlf, assignment)
+                corrected = args.corrected_fastq_list
+                print(f"wrote corrected FASTQ list {corrected}: feature rows reassigned {moved}")
+    elif status == "FAIL" and (args.corrected_fastq_list or args.selected_barcode_list):
         print("fix outputs NOT written: status FAIL (no safe automatic fix)", file=sys.stderr)
     for p in problems:
         print(f"problem: {p}")
+    for f in fixes:
+        print(f"fix: {f}")
     print(f"status: {status}")
 
     if args.out_json:
@@ -716,7 +772,7 @@ def run(libs, pairs, args, lists, configured, fastq_list=None):
             "scores_by_list": {n: {lab(g): {lab(f): round(x, 5) for f, x in row.items()} for g, row in r["scores"].items()}
                                for n, r in results.items()},
             "subsamples": sub_out,
-            "problems": problems, "status": status,
+            "problems": problems, "fixes": fixes, "status": status,
             "corrected_fastq_list": corrected, "selected_barcode_list_file": selected_file,
         }
         with open(args.out_json, "w") as fh:
@@ -730,13 +786,17 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Pre-flight checks for PIPseq DRAGEN runs with feature libraries: "
                                              "barcode list vs kit, and GEX/feature pairing, from R1 reads "
                                              "(see the module docstring for details).")
-    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub =ap.add_subparsers(dest="cmd", required=True)
 
     def common(p):
         p.add_argument("--barcodes", nargs="+", required=True, metavar="NAME=PATH",
                        help="candidate barcode sequence lists, e.g. production=pipseq_barcode_sequence.txt "
                             "ealr=whitelist_ealr_crispr_20241217.txt")
-        p.add_argument("--configured", help="name of the list the run is set up to use (default: the first)")
+        cfg = p.add_mutually_exclusive_group()
+        cfg.add_argument("--configured", help="name of the list the run is set up to use (default: the first)")
+        cfg.add_argument("--configured-list", metavar="PATH",
+                         help="the list file the run is set up to use; matched by content against --barcodes "
+                              "(added as an extra candidate if it matches none)")
         p.add_argument("--reads", type=int, default=200000, help="R1 reads per library (default 200000)")
         p.add_argument("--min-score", type=float, default=0.05, help="score counted as a match (default 0.05)")
         p.add_argument("--warn-score", type=float, default=0.3, help="flag LOW if best match is below (default 0.3)")
@@ -771,9 +831,7 @@ def main(argv=None):
         if args.reads <= 0:
             raise ValueError("--reads must be positive")
         lists = parse_lists(args.barcodes)
-        configured = args.configured or next(iter(lists))
-        if configured not in lists:
-            raise ValueError(f"--configured {configured!r} is not one of the --barcodes names {list(lists)}")
+        configured = resolve_configured(lists, args.configured, args.configured_list)
         libs, pairs, fl = collections.OrderedDict(), collections.OrderedDict(), None
         if args.cmd == "check":
             fields, rows, crlf, raw = load_fastq_list(args.fastq_list, args.fastq_dir)
