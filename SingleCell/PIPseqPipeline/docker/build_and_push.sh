@@ -30,6 +30,22 @@ echo ""
 # Navigate to docker directory
 cd "$(dirname "$0")"
 
+# The pre-flight barcode lists aren't in git (see qc/barcode_lists/README.md); check them before
+# doing anything else. (The Dockerfile checks the md5s again inside the build.)
+for entry in cb16bd781b8b3759995099b0c3951d21:pipseq_barcode_sequence.txt \
+             dd93afa3bdb27724540c0b6900a6beb2:whitelist_ealr_crispr_20241217.txt; do
+    want="${entry%%:*}"; f="qc/barcode_lists/${entry#*:}"
+    if [ ! -f "$f" ]; then
+        echo "ERROR: $f is missing -- see qc/barcode_lists/README.md"
+        exit 1
+    fi
+    got=$( (md5sum "$f" 2>/dev/null || md5 -r "$f") | cut -d' ' -f1)
+    if [ "$got" != "$want" ]; then
+        echo "ERROR: $f has md5 $got, expected $want -- see qc/barcode_lists/README.md"
+        exit 1
+    fi
+done
+
 # Authenticate Docker to ECR
 echo "Authenticating to ECR..."
 aws ecr get-login-password --region ${AWS_REGION} | docker login --username AWS --password-stdin ${ECR_REGISTRY}
@@ -39,9 +55,10 @@ echo "Ensuring ECR repository exists..."
 aws ecr describe-repositories --repository-names ${REPOSITORY_NAME} --region ${AWS_REGION} 2>/dev/null || \
     aws ecr create-repository --repository-name ${REPOSITORY_NAME} --region ${AWS_REGION}
 
-# Build the Docker image
+# Build the Docker image. Build context is qc/: the Dockerfile COPYs requirements.txt and
+# barcode_lists/ from there.
 echo "Building Docker image from qc/Dockerfile..."
-docker build -t ${IMAGE_NAME} -f qc/Dockerfile ../
+docker build -t ${IMAGE_NAME} -f qc/Dockerfile qc/
 
 # Push to ECR
 echo "Pushing image to ECR..."

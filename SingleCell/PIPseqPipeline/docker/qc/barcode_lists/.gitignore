@@ -1,0 +1,5 @@
+# Vendor barcode lists are copied in locally before building the QC container; never commit them
+# (public repo). See README.md.
+*
+!.gitignore
+!README.md

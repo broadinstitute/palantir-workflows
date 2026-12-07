@@ -47,6 +47,17 @@ RUN git clone https://github.com/michaelgatzen/sankeymatic_local.git
 RUN git clone https://github.com/michaelgatzen/crispat.git
 RUN cd crispat && pip install .
 
+# Candidate PIPseq barcode sequence lists for the PREFLIGHT_CHECKS process (bin/preflight_checks.py).
+# Not in git (the repo is public): put them into qc/barcode_lists/ before building -- see
+# qc/barcode_lists/README.md. The md5 check makes the build fail if either is missing or different.
+COPY barcode_lists/pipseq_barcode_sequence.txt barcode_lists/whitelist_ealr_crispr_20241217.txt /opt/pipseq_barcode_lists/
+RUN cd /opt/pipseq_barcode_lists && \
+    printf '%s  %s\n' \
+        cb16bd781b8b3759995099b0c3951d21 pipseq_barcode_sequence.txt \
+        dd93afa3bdb27724540c0b6900a6beb2 whitelist_ealr_crispr_20241217.txt \
+    | md5sum -c - && \
+    chmod 644 /opt/pipseq_barcode_lists/*
+
 # Set PATH for scripts
 ENV PATH="/app/bin:${PATH}"
 
