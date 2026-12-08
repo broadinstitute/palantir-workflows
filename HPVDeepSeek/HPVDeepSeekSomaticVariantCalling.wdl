@@ -1,5 +1,60 @@
 version 1.0
 
+# We want to clip the end(s) of the fragments because they are lower quality
+# We also want to filter for MQ < 60
+task ClipBam {
+    input {
+        String output_basename
+        File bam
+        File bai
+        File reference
+        File reference_fai
+        Int num_clip_bases_five_prime
+        Int num_clip_bases_three_prime
+
+        Int cpu = 1
+        Int memory_gb = 32
+        Int disk_size_gb = ceil((3 * size(bam, "GiB")) + 128)
+        Int min_ssd_size_gb = 512
+        Boolean use_ssd = true
+    }
+
+    command <<<
+        set -e
+
+        export FGBIO_LOCAL_JAR="/usr/fgbio-1.0.0.jar"
+        export PICARD_LOCAL_JAR="/usr/picard.jar"
+
+        java -Xmx14000m -jar $FGBIO_LOCAL_JAR ClipBam \
+        -i ~{bam} \
+        -o ~{output_basename}.clipped.bam \
+        -c "Hard" \
+        --ref ~{reference} \
+        --read-one-five-prime ~{num_clip_bases_five_prime} \
+        --read-two-five-prime ~{num_clip_bases_five_prime} \
+        --read-one-three-prime ~{num_clip_bases_three_prime} \
+        --read-two-three-prime ~{num_clip_bases_three_prime}
+
+        samtools view -hb -q 60 ~{output_basename}.clipped.bam -o ~{output_basename}.filtered.bam
+
+        java -jar $PICARD_LOCAL_JAR BuildBamIndex \
+        INPUT=~{output_basename}.filtered.bam  \
+        OUTPUT=~{output_basename}.filtered.bai
+    >>>
+
+    runtime {
+        cpu: cpu
+        memory: "~{memory_gb} GiB"
+        disks: "local-disk" + if use_ssd then " ~{min_ssd_size_gb} SSD" else " ~{disk_size_gb} HDD"
+        docker: "us.gcr.io/broad-dsde-methods/liquidbiopsy:0.0.3.5"
+    }
+
+    output {
+        File output_bam = "~{output_basename}.filtered.bam"
+        File output_bam_index = "~{output_basename}.filtered.bai"
+    }
+}
+
 task CollectSequencingArtifactMetrics {
     input {
         String output_basename
@@ -68,7 +123,6 @@ task Mutect2 {
         --germline-resource ~{gnomad} \
         --panel-of-normals ~{pon} \
         --intervals ~{intervals} \
-        --f1r2-tar-gz ~{output_basename}.f1r2.tar.gz \
         --read-filter NotSupplementaryAlignmentReadFilter \
         --dont-use-soft-clipped-bases true \
         --af-of-alleles-not-in-resource 0.001 \
@@ -106,39 +160,7 @@ task Mutect2 {
         File unfiltered_vcf = "~{output_basename}.vcf.gz"
         File unfiltered_vcf_idx = "~{output_basename}.vcf.gz.tbi"
         File mutect2_stats = "~{output_basename}.vcf.gz.stats"
-        File f1r2_counts = "~{output_basename}.f1r2.tar.gz"
         File tumor_pileups = "~{output_basename}.tumor-pileups.table"
-    }
-}
-
-task LearnReadOrientationModel {
-    input {
-        String output_basename
-        File f1r2_tar_gz
-
-        Int cpu = 1
-        Int memory_gb = 16
-        Int disk_size_gb = 128
-        Int min_ssd_size_gb = 512
-        Boolean use_ssd = true
-    }
-
-    command <<<
-        gatk --java-options "-Xms8g -Xmx14g" \
-        LearnReadOrientationModel \
-        --input ~{f1r2_tar_gz} \
-        --output ~{output_basename}.artifact-priors.tar.gz
-    >>>
-
-    runtime {
-        cpu: cpu
-        memory: "~{memory_gb} GiB"
-        disks: "local-disk" + if use_ssd then " ~{min_ssd_size_gb} SSD" else " ~{disk_size_gb} HDD"
-        docker: "us.gcr.io/broad-gatk/gatk:4.6.2.0"
-    }
-
-    output {
-        File artifact_prior_table = "~{output_basename}.artifact-priors.tar.gz"
     }
 }
 
@@ -184,7 +206,6 @@ task FilterMutectCalls {
         File reference_fai
         File reference_dict
         File mutect2_stats
-        File artifact_priors_tar_gz
         File contamination_table
         File maf_segments
 
@@ -203,7 +224,6 @@ task FilterMutectCalls {
         --output ~{output_basename}.vcf.gz \
         --contamination-table ~{contamination_table} \
         --tumor-segmentation ~{maf_segments} \
-        --ob-priors ~{artifact_priors_tar_gz} \
         --stats ~{mutect2_stats} \
         --filtering-stats ~{output_basename}.filtering.stats
     >>>
@@ -493,6 +513,17 @@ workflow HPVDeepSeekSomaticVariantCalling {
         Boolean run_alignment_artifact_filter = false
     }
 
+    call ClipBam {
+        input:
+            bam = tumor_bam,
+            bai = tumor_bai,
+            reference = reference,
+            reference_fai = reference_fai,
+            num_clip_bases_five_prime = 10,
+            num_clip_bases_three_prime = 10,
+            output_basename = output_basename
+    }
+
     call CollectSequencingArtifactMetrics { # !UnusedCall
         input:
             bam = tumor_bam,
@@ -504,8 +535,8 @@ workflow HPVDeepSeekSomaticVariantCalling {
 
     call Mutect2 {
         input:
-            tumor_bam = tumor_bam,
-            tumor_bai = tumor_bai,
+            tumor_bam = ClipBam.output_bam,
+            tumor_bai = ClipBam.output_bam_index,
             reference = reference,
             reference_fai = reference_fai,
             reference_dict = reference_dict,
@@ -516,12 +547,6 @@ workflow HPVDeepSeekSomaticVariantCalling {
             intervals = mutect_target_intervals,
             variants_for_contamination = variants_for_contamination,
             variants_for_contamination_idx = variants_for_contamination_idx,
-            output_basename = output_basename
-    }
-
-    call LearnReadOrientationModel {
-        input:
-            f1r2_tar_gz = Mutect2.f1r2_counts,
             output_basename = output_basename
     }
 
@@ -541,7 +566,6 @@ workflow HPVDeepSeekSomaticVariantCalling {
             mutect2_stats = Mutect2.mutect2_stats,
             contamination_table = CalculateContamination.contamination_table,
             maf_segments = CalculateContamination.maf_segments,
-            artifact_priors_tar_gz = LearnReadOrientationModel.artifact_prior_table,
             output_basename = output_basename
     }
 
