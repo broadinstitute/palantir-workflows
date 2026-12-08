@@ -119,6 +119,8 @@ workflow HPVDeepSeek {
             output_basename = output_basename,
             tumor_bam = HPVDeepSeekGenotyping.simplex_bam,
             tumor_bai = HPVDeepSeekGenotyping.simplex_bam_index,
+            integration_bam = HPVDeepSeekGenotyping.simplex_pre_softclip_filter_bam,
+            integration_bai = HPVDeepSeekGenotyping.simplex_pre_softclip_filter_bam_index,
             high_risk_snps_hpv = high_risk_snps_hpv,
             reference = reference,
             hpv16_sublineages = hpv16_sublineages
@@ -127,8 +129,8 @@ workflow HPVDeepSeek {
     call HPVDeepSeekNormalization.HPVDeepSeekNormalization { # !NameCollision
         input:
             sample_id = output_basename,
-            simplex_bam = HPVDeepSeekGenotyping.simplex_bam,
-            simplex_bam_index = HPVDeepSeekGenotyping.simplex_bam_index,
+            duplex_bam = HPVDeepSeekGenotyping.duplex_bam,
+            duplex_bam_index = HPVDeepSeekGenotyping.duplex_bam_index,
             hpv_status = HPVDeepSeekGenotyping.hpv_status,
             fp_intervals = fp_intervals,
             ul_plasma = ul_plasma,

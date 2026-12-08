@@ -7,7 +7,7 @@ task DetectHPVIntegrationBreakpoints {
         File bai
 
         Int cpu = 1
-        Int memory_gb = 16
+        Int memory_gb = 256
         Int disk_size_gb = ceil((2.5 * size(bam, "GiB")) + 50)
     }
 
@@ -188,6 +188,8 @@ workflow HPVDeepSeekTertiaryAnalysis {
         String output_basename
         File tumor_bam
         File tumor_bai
+        File integration_bam
+        File integration_bai
         File high_risk_snps_hpv
         File reference
         File hpv16_sublineages
@@ -195,8 +197,8 @@ workflow HPVDeepSeekTertiaryAnalysis {
 
     call DetectHPVIntegrationBreakpoints {
         input:
-            bam = tumor_bam,
-            bai = tumor_bai,
+            bam = integration_bam,
+            bai = integration_bai,
             output_basename = output_basename
     }
 

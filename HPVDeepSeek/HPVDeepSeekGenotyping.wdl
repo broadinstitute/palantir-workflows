@@ -445,6 +445,39 @@ task FilterAndGroupReadsByUMI {
     }
 }
 
+task PreSoftClipFilterBam {
+    input {
+        String output_basename
+        File bam
+
+        Int cpu = 1
+        Int memory_gb = 16
+        Int disk_size_gb = ceil((2.5 * size(bam, "GiB")) + 100)
+        Int min_ssd_size_gb = 512
+        Boolean use_ssd = true
+    }
+
+    # Same first step as FilterBam ('-f 2 -q 1'), without the read-level fail.txt filter
+    # (length(seq) < 75, >=5 Ns, sclen >= 50). Integration reads carry long soft clips, so
+    # DetectHPVIntegrationBreakpoints uses this BAM; everything else keeps using FilterBam output.
+    command <<<
+        set -eo pipefail
+
+        samtools view -f 2 -q 1 -bh ~{bam} -o ~{output_basename}.pre_softclip_filter.bam
+    >>>
+
+    output {
+        File pre_softclip_filter_bam = "~{output_basename}.pre_softclip_filter.bam"
+    }
+
+    runtime {
+        cpu: cpu
+        memory: "~{memory_gb} GiB"
+        disks: "local-disk" + if use_ssd then " ~{min_ssd_size_gb} SSD" else " ~{disk_size_gb} HDD"
+        docker: "staphb/samtools:1.24"
+    }
+}
+
 task FilterBam {
     input {
         String output_basename
@@ -458,7 +491,11 @@ task FilterBam {
     }
 
     command <<<
-        samtools view -f 2 -q 1 -bh ~{bam} -o ~{output_basename}.filtered.bam
+        set -eo pipefail
+
+        samtools view -f 2 -q 1 -bh ~{bam} -o temp.bam
+        samtools view -e 'length(seq) < 75 || seq =~ "N.*N.*N.*N.*N" || sclen >= 50' temp.bam | cut -f1 | sort -u > fail.txt
+        samtools view -b -N ^fail.txt -o ~{output_basename}.filtered.bam temp.bam
     >>>
 
     output {
@@ -469,7 +506,7 @@ task FilterBam {
         cpu: cpu
         memory: "~{memory_gb} GiB"
         disks: "local-disk" + if use_ssd then " ~{min_ssd_size_gb} SSD" else " ~{disk_size_gb} HDD"
-        docker: "us-central1-docker.pkg.dev/broad-gp-hydrogen/hydrogen-dockers/kockan/hds@sha256:56f964695f08ddb74e3a29c63c3bc902334c1ddd735735cc98ba6d6a4212285c"
+        docker: "staphb/samtools:1.24"
     }
 }
 
@@ -1215,6 +1252,17 @@ workflow HPVDeepSeekGenotyping {
             bam = FilterSimplexConsensusBam.filtered_bam
     }
 
+    call PreSoftClipFilterBam as PreSoftClipFilterSimplexConsensusBam {
+        input:
+            bam = MergeConsensusSimplex.merged_bam,
+            output_basename = output_basename + ".simplex"
+    }
+
+    call SortAndIndexBam as SortAndIndexSimplexPreSoftClipFilterBam {
+        input:
+            bam = PreSoftClipFilterSimplexConsensusBam.pre_softclip_filter_bam
+    }
+
     call SortAndIndexBam as SortAndIndexDuplexBam {
         input:
             bam = FilterDuplexConsensusBam.filtered_bam
@@ -1314,6 +1362,8 @@ workflow HPVDeepSeekGenotyping {
         File raw_bam_index = SortAndIndexBam.sorted_bam_index
         File simplex_bam = SortAndIndexSimplexBam.sorted_bam
         File simplex_bam_index = SortAndIndexSimplexBam.sorted_bam_index
+        File simplex_pre_softclip_filter_bam = SortAndIndexSimplexPreSoftClipFilterBam.sorted_bam
+        File simplex_pre_softclip_filter_bam_index = SortAndIndexSimplexPreSoftClipFilterBam.sorted_bam_index
         File duplex_bam = SortAndIndexDuplexBam.sorted_bam
         File duplex_bam_index = SortAndIndexDuplexBam.sorted_bam_index
         File simplex_umi_grouped_bam = FilterAndGroupReadsByUMISimplex.umi_grouped_bam
