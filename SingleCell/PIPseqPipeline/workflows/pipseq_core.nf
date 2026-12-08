@@ -248,8 +248,9 @@ def writeOutputManifest() {
         Output layout for supersample '${params.supersample_id}' (${params.supersample_basename}):
 
           preflight/                      Pre-flight check report (barcode list vs kit, GEX/feature
-                                           pairing; only if --run_preflight_checks true), plus any
-                                           suggested fix files
+                                           pairing; only if --run_preflight_checks true), the
+                                           detected barcode list name, and a corrected fastq
+                                           list if libraries were swapped
           <subsample_id>/dragen_output/  Raw DRAGEN scRNA outputs for that subsample (metrics, barcode
                                            summary, filtered matrix/barcodes/features, and any other files
                                            DRAGEN produced for it)

@@ -38,7 +38,7 @@ cell" 0. Nothing in the output says why, and the two need different fixes:
 
 This script reads ~200k R1 reads per library (seconds of CPU), says which barcode list the reads
 need and which feature library belongs to each GEX library, and can write the fixed inputs
-(corrected FASTQ list, selected barcode list) when the fix is unambiguous.
+(corrected FASTQ list) when the fix is unambiguous.
 
 ==================================================================================================
 BACKGROUND: PIPseq READ 1 LAYOUT AND THE FEATURE->GEX BARCODE TRANSLATION
@@ -132,7 +132,8 @@ Score reference values (200k R1 reads per library, correct list):
   library:
       100k 0.25 | 200k 0.39 | 400k 0.56 | 800k 0.71 | 1.6M 0.80     (background stays ~0.001)
   200k separates true pairs from background clearly. Raising READS_PER_LIBRARY to 1M would cost a
-  few seconds for a T100 run and get rid of its LOW flags (memory grows with libraries x reads).
+  few seconds for a T100 run and get rid of its low-score warnings (memory grows with libraries x
+  reads).
 
 ==================================================================================================
 VERDICTS
@@ -177,13 +178,13 @@ The status is in the JSON (and the last stdout line). The exit code doesn't depe
 the check completed (whatever the status), 1 on an input error (missing/unreadable file, bad list
 format, no GEX libraries).
 
-Fix files are written only when status is FIXABLE, and only the ones that fix something (so their
-presence alone says what has to change):
-  * PREFIX.selected_barcode_list.txt: a copy of the selected list file (WRONG_BARCODE_LIST only).
-  * PREFIX.corrected_fastq_list.csv: the fastq list with each feature row's RGSM set to the
-    subsample of the GEX library it matches. Nothing else changes: same columns, order and line
-    endings. Written only if every checked subsample is PASS/SWAPPED, the pairing is one-to-one,
-    and at least one subsample is SWAPPED.
+PREFIX.detected_barcode_sequence_list_name.txt holds the --barcodes name of the list the reads
+need (barcode_list.selected, e.g. "production" or "ealr"), whatever the status; it's not written
+if no list fits (NO_LIST_FITS).
+PREFIX.corrected_fastq_list.csv is written only when status is FIXABLE because of swapped
+libraries: the fastq list with each feature row's RGSM set to the subsample of the GEX library it
+matches. Nothing else changes: same columns, order and line endings. Written only if every checked
+subsample is PASS/SWAPPED, the pairing is one-to-one, and at least one subsample is SWAPPED.
 The JSON's `fixes` (and the "fix:" lines on stdout) say in words what to change; `repairing`
 maps each moved feature library (the RGSM it's listed under) to the subsample it belongs to.
 A swap or a wrong list is still worth reporting to the lab: a swap usually means the sample
@@ -236,7 +237,7 @@ OUTPUTS
                              "matches", "low", "reason"?}},
        "problems": [str, ...], "fixes": [str, ...], "repairing": {feature rgsm: gex rgsm},
        "status": "PASS"|"FIXABLE"|"FAIL",
-       "corrected_fastq_list": path|null, "selected_barcode_list_file": path|null}
+       "corrected_fastq_list": path|null, "detected_barcode_sequence_list_name_file": path|null}
     Library names are "<rgsm>:gex" / "<rgsm>:feat"; scores and subsamples use bare RGSMs.
 
 Runtime/memory: reads are scanned once; each extra list costs a pass over the distinct barcodes.
@@ -256,10 +257,11 @@ INTEGRATION (how the PIPseq pipeline runs this: modules/preflight_checks.nf)
   * The pipeline reads `status` from the JSON. On PASS, DRAGEN runs as configured. On
     FIXABLE/FAIL the pipeline stops before DRAGEN (--preflight_stop_on_problems true, the default)
     or logs a warning and runs DRAGEN as configured (false). It never applies the fixes itself:
-    the published report, `fixes`, and fix files say what to change for a re-run.
+    the published report, `fixes`, and the corrected fastq list say what to change for a re-run.
   * GEX-only runs: the list check still runs (OTHER_LIST_FITS_BETTER is informational); status
     PASS.
-  * The JSON, scores TSV, fix files and stdout/stderr (as PREFIX_report.txt) are published under
+  * The JSON, scores TSV, detected list name, corrected fastq list (if any) and stdout/stderr (as
+    PREFIX_report.txt) are published under
     <supersample_basename>/preflight/.
 
 ==================================================================================================
@@ -283,7 +285,6 @@ import csv
 import gzip
 import json
 import os
-import shutil
 import sys
 
 GEX_LINKERS = ("ATG", "GAG", "TCGAG")   # after B1, after B2, after B3
@@ -716,15 +717,16 @@ def run(libs, pairs, feat_rgids, lists, configured, fastq_list, out_prefix):
             fixable = False
     status = "PASS" if not problems else ("FIXABLE" if fixable else "FAIL")
 
-    # ---- fixes (status FIXABLE only): in words, plus fix files for the ones that apply
+    # ---- detected list name (always), fixes (status FIXABLE only: in words, plus the corrected list)
     fixes = []
     moved = {k: s for k, s in (assignment or {}).items() if k != s} if status == "FIXABLE" else {}
-    corrected = selected_file = None
+    corrected = detected_file = None
+    if sel is not None:   # whatever the status: the --barcodes name of the list the reads need
+        detected_file = f"{out_prefix}.detected_barcode_sequence_list_name.txt"
+        with open(detected_file, "w") as fh:
+            fh.write(sel + "\n")
     if status == "FIXABLE" and list_verdict == "WRONG_BARCODE_LIST":
         fixes.append(barcode_list_fix(sel, lists[sel][0]))
-        selected_file = f"{out_prefix}.selected_barcode_list.txt"
-        shutil.copyfile(lists[sel][0], selected_file)
-        print(f"wrote selected barcode list {selected_file} ({sel})")
     if moved:
         fixes.append("re-pair the fastq list: " + "; ".join(
             f"the feature rows listed under {k} ({len(feat_rgids.get(k, []))} row(s)) belong to subsample {s}"
@@ -765,7 +767,7 @@ def run(libs, pairs, feat_rgids, lists, configured, fastq_list, out_prefix):
                            for n, r in results.items()},
         "subsamples": sub_out,
         "problems": problems, "fixes": fixes, "repairing": moved, "status": status,
-        "corrected_fastq_list": corrected, "selected_barcode_list_file": selected_file,
+        "corrected_fastq_list": corrected, "detected_barcode_sequence_list_name_file": detected_file,
     }
     with open(f"{out_prefix}.json", "w") as fh:
         json.dump(no_nan(doc), fh, indent=1, allow_nan=False)
@@ -783,8 +785,8 @@ def main(argv=None):
                          "uses its built-in production list")
     ap.add_argument("--fastq-list", required=True, help="DRAGEN fastq-list CSV (RGID, RGSM, RGTY, Read1File, ...)")
     ap.add_argument("--out-prefix", required=True,
-                    help="writes PREFIX.json, PREFIX_scores.tsv and, on status FIXABLE, "
-                         "PREFIX.selected_barcode_list.txt / PREFIX.corrected_fastq_list.csv")
+                    help="writes PREFIX.json, PREFIX_scores.tsv, PREFIX.detected_barcode_sequence_list_name.txt "
+                         "and, on status FIXABLE with swapped libraries, PREFIX.corrected_fastq_list.csv")
     args = ap.parse_args(argv)
     try:
         lists = parse_lists(args.barcodes)

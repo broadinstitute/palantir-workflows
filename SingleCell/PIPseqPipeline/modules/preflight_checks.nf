@@ -33,7 +33,8 @@ process PREFLIGHT_CHECKS {
         path "${meta.supersample_id}.preflight_report.txt", emit: report
         path "${meta.supersample_id}.preflight_scores.tsv", emit: scores
         path "${meta.supersample_id}.preflight.corrected_fastq_list.csv", optional: true, emit: corrected_fastq_list
-        path "${meta.supersample_id}.preflight.selected_barcode_list.txt", optional: true, emit: selected_barcode_list
+        // --barcodes name of the list the reads need ("production"/"ealr"); missing only if no list fits
+        path "${meta.supersample_id}.preflight.detected_barcode_sequence_list_name.txt", optional: true, emit: detected_barcode_sequence_list_name
 
     script:
         def prefix = "${meta.supersample_id}.preflight"
@@ -69,5 +70,6 @@ process PREFLIGHT_CHECKS {
         echo '{"status": "PASS", "problems": [], "fixes": [], "barcode_list": {"verdict": "OK"}, "subsamples": {}}' > ${prefix}.json
         echo "status: PASS" > ${prefix}_report.txt
         echo "gex" > ${prefix}_scores.tsv
+        echo "production" > ${prefix}.detected_barcode_sequence_list_name.txt
         """
 }

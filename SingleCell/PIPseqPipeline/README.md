@@ -208,7 +208,7 @@ Results are organized under `${params.outdir}/${params.supersample_basename}/`:
   - `<supersample_id>.preflight.json` — full machine-readable result
   - `<supersample_id>.preflight_scores.tsv` — GEX × feature pairing score matrix
   - `<supersample_id>.preflight.corrected_fastq_list.csv` — only if the status is `FIXABLE` because of swapped feature libraries
-  - `<supersample_id>.preflight.selected_barcode_list.txt` — only if the status is `FIXABLE` because of the wrong barcode list
+  - `<supersample_id>.preflight.detected_barcode_sequence_list_name.txt` — the barcode sequence list the reads need, as one word: `production` or `ealr`. Written whatever the status, unless no list fits the reads (`NO_LIST_FITS`)
 - **`<subsample_id>/dragen_output/`**: raw DRAGEN outputs for that subsample (metrics CSV, barcode summary, filtered matrix/barcodes/features)
 - **`<subsample_id>/logs/`**: DRAGEN logs for that subsample
 - **`<subsample_id>/qc/`**: per-subsample QC files
@@ -286,26 +286,26 @@ For each candidate list, the check computes:
 | `READ_STRUCTURE` | The subsample's GEX or feature library has fewer than half of its reads barcoded (wrong read, e.g. R2 listed as R1, or not a PIPseq library). This is checked first. |
 | `NO_FEATURE` | GEX-only subsample; nothing to check. |
 
-`PASS`/`SWAPPED` with a best score below 0.3 is flagged **low**. That can mean a partial mix-up or a very shallow input, but it's expected for large T100 runs at the default depth (~0.25). Low flags are reported but never stop the run.
+**Low-score warning:** a `PASS`/`SWAPPED` subsample whose best score is below 0.3 is marked `(LOW)` in the report (`"low": true` in the JSON), and the pipeline's `PASS` log line mentions it. That can mean a partial mix-up or a very shallow input, but it's expected for large T100 runs at the default depth (~0.25). Low-score warnings never stop the run.
 
 ### Outcomes
 
 | Status | When | Pipeline behavior |
 |---|---|---|
-| `PASS` | No problems (low flags and `OTHER_LIST_FITS_BETTER` allowed) | Logs `Pre-flight checks: PASS` and runs DRAGEN. |
-| `FIXABLE` | Every problem has an unambiguous fix: `WRONG_BARCODE_LIST`, and/or `SWAPPED` subsamples that form a one-to-one re-pairing | **Stops before DRAGEN** (default). The error message lists each problem and its fix; fix files are published under `preflight/`. |
+| `PASS` | No problems (low-score warnings and `OTHER_LIST_FITS_BETTER` allowed) | Logs `Pre-flight checks: PASS` and runs DRAGEN. |
+| `FIXABLE` | Every problem has an unambiguous fix: `WRONG_BARCODE_LIST`, and/or `SWAPPED` subsamples that form a one-to-one re-pairing | **Stops before DRAGEN** (default). The error message lists each problem and its fix; for swaps, a corrected fastq list is published under `preflight/`. |
 | `FAIL` | At least one problem without a safe fix: `NO_MATCH`, `MULTIPLE`, `READ_STRUCTURE`, `NO_LIST_FITS`, or swaps that aren't one-to-one | **Stops before DRAGEN** (default). See the per-subsample verdicts in `preflight/`. |
 
 With `--preflight_stop_on_problems false`, `FIXABLE`/`FAIL` only log the same message as a warning, and DRAGEN runs with the inputs as given. The pipeline **never applies a fix by itself**. It reports what to change, and a person decides and re-launches. A swap usually means the sample sheet/LIMS is wrong, and a wrong list means the kit type was recorded wrongly; both are worth reporting back to the lab.
 
 How to act on `FIXABLE`:
 
-- **Wrong barcode list**: the message says which list the reads need. For `ealr`, set `--scrna_barcode_sequence_list` to the early-access list; `preflight/<supersample_id>.preflight.selected_barcode_list.txt` is a copy of it. For `production`, leave `--scrna_barcode_sequence_list` unset.
+- **Wrong barcode list**: the message says which list the reads need. `preflight/<supersample_id>.preflight.detected_barcode_sequence_list_name.txt` has the same answer as one word. For `ealr`, set `--scrna_barcode_sequence_list` to the early-access list (`whitelist_ealr_crispr_20241217.txt`). For `production`, leave `--scrna_barcode_sequence_list` unset.
 - **Swapped libraries**: `preflight/<supersample_id>.preflight.corrected_fastq_list.csv` is your fastq list with each `feature` row's `RGSM` changed to the subsample whose GEX library it matches. Nothing else changes. Use it as `--fastq_list` for the re-run, after checking it against the lab's records.
 
 An input error stops the run regardless of `--preflight_stop_on_problems`: an R1 file that can't be read, a malformed barcode list, or a QC container without the barcode lists. Skip the checks entirely with `--run_preflight_checks false`.
 
-**Limitations:** the checks can only tell whether a feature library belongs to a GEX library that is **in the same run**. A feature library from a different run looks like `NO_MATCH`, and a run where *every* pairing is wrong in a non-one-to-one way is `FAIL` rather than `FIXABLE`. Only the two known lists can be recognized; a new kit type with a new list will show up as `NO_LIST_FITS` until the list is added to the QC container and `bin/preflight_checks.py`. The thresholds were calibrated on PotC Pilots 14/19 and Academic Atlas M1 samples; `bin/preflight_checks.py`'s docstring has the full reference values. The check runs at a fixed depth of 200,000 reads per library (`READS_PER_LIBRARY` in the script). More reads would get rid of the low flags of large T100 runs, but the thresholds are calibrated at 200k.
+**Limitations:** the checks can only tell whether a feature library belongs to a GEX library that is **in the same run**. A feature library from a different run looks like `NO_MATCH`, and a run where *every* pairing is wrong in a non-one-to-one way is `FAIL` rather than `FIXABLE`. Only the two known lists can be recognized; a new kit type with a new list will show up as `NO_LIST_FITS` until the list is added to the QC container and `bin/preflight_checks.py`. The thresholds were calibrated on PotC Pilots 14/19 and Academic Atlas M1 samples; `bin/preflight_checks.py`'s docstring has the full reference values. The check runs at a fixed depth of 200,000 reads per library (`READS_PER_LIBRARY` in the script). More reads would get rid of the low-score warnings of large T100 runs, but the thresholds are calibrated at 200k.
 
 ## CRISPR Guide Assignment
 
