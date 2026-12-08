@@ -123,7 +123,8 @@ workflow HPVDeepSeek {
             integration_bai = HPVDeepSeekGenotyping.simplex_pre_softclip_filter_bam_index,
             high_risk_snps_hpv = high_risk_snps_hpv,
             reference = reference,
-            hpv16_sublineages = hpv16_sublineages
+            hpv16_sublineages = hpv16_sublineages,
+            hpv_status = HPVDeepSeekGenotyping.hpv_status
     }
 
     call HPVDeepSeekNormalization.HPVDeepSeekNormalization { # !NameCollision
