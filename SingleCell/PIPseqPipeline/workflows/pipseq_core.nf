@@ -88,14 +88,16 @@ workflow PIPSEQ_CORE {
         .join(DRAGEN_SCRNA.out.matrix)
         .join(DRAGEN_SCRNA.out.barcodes)
         .join(DRAGEN_SCRNA.out.features)
-        .map { subsample_id, metrics, barcode_summary, matrix, barcodes, features ->
+        .join(DRAGEN_SCRNA.out.h5ad)
+        .map { subsample_id, metrics, barcode_summary, matrix, barcodes, features, h5ad ->
             [
                 subsample_id: subsample_id,
                 metrics: metrics,
                 barcode_summary: barcode_summary,
                 matrix: matrix,
                 barcodes: barcodes,
-                features: features
+                features: features,
+                h5ad: h5ad
             ]
         }
 
@@ -116,11 +118,13 @@ workflow PIPSEQ_CORE {
 
     log.info "Concatenating subsamples into supersample AnnData..."
 
-    // Collect all subsample data for concatenation
+    // Collect all subsample data for concatenation. Counts are streamed from DRAGEN's h5ad;
+    // the .mtx.gz is only used to cross-check it, barcodes/features to build obs/var.
     concatenate_input_ch = all_subsamples
         .toList()
         .map { subsamples ->
             tuple(
+                subsamples.collect { it.h5ad },
                 subsamples.collect { it.matrix },
                 subsamples.collect { it.barcodes },
                 subsamples.collect { it.features },

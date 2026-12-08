@@ -3,19 +3,32 @@
 
 Memory strategy
 ---------------
-Each subsample is read into memory once, immediately written to an uncompressed temporary
-.h5ad (plus a CRISPR-features-only temporary .h5ad) and then freed. The temporary files are
-then concatenated with ``anndata.experimental.concat_on_disk``, which streams row blocks from
-the inputs into the output instead of holding every subsample (and the concatenated copy)
-in memory at once. Peak memory therefore scales with the largest single subsample rather
-than with the sum of all subsamples, which is what an in-memory ``anndata.concat`` needs.
+No subsample's matrix is ever loaded whole. Each subsample's counts are streamed, in row
+blocks of bounded size, out of the cells x features CSR matrix DRAGEN already writes as
+``<subsample>.scRNA.filtered.h5ad`` into an uncompressed temporary .h5ad (plus a
+CRISPR-features-only temporary .h5ad). The temporary files are then concatenated with
+``anndata.experimental.concat_on_disk``, which also streams row blocks, and finally re-written
+gzip-compressed in bounded slices. Peak memory is therefore a small constant (a few GB), not a
+function of subsample size or count. (Parsing the 10x ``.mtx.gz`` with scanpy/scipy instead, as
+this script used to, costs ~76 bytes per non-zero for the largest subsample: ~55 GB for a
+712M-non-zero M1 subsample.)
+
+``obs``/``var`` are still built by ``sc.read_10x_mtx`` from DRAGEN's barcodes/features files, so
+feature names, ``gene_ids``/``feature_types`` and the de-duplication of repeated gene symbols are
+unchanged; DRAGEN's h5ad has no ``feature_types`` and de-duplicates names differently. Only
+``X`` comes from the h5ad, and only after it is checked against the ``.mtx.gz`` (see
+``check_dragen_h5ad``): DRAGEN 4.6.0 pre-release builds wrote that h5ad with 1-based column
+indices, silently shifting every count one feature to the right.
 
 The resulting files are identical (obs, var, X) to what ``anndata.concat(..., join='outer',
 merge='same', label='subsample_id', keys=..., index_unique='_')`` followed by ``write_h5ad``
-would produce; this equivalence was verified on the PotC_Pilot_2 CRISPR sublibraries.
+would produce from the 10x triplets; this equivalence was verified on the PotC_Pilot_2 CRISPR
+sublibraries and, for the h5ad-streaming read, on DRAGEN 4.6.2 output.
 """
 
 import argparse
+import gzip
+import itertools
 import shutil
 import sys
 import tempfile
@@ -23,10 +36,11 @@ from pathlib import Path
 
 import anndata as ad
 import h5py
+import numpy as np
 import scanpy as sc
 import scipy.sparse as sp
 from anndata.experimental import concat_on_disk
-from anndata.io import read_elem, write_elem
+from anndata.io import read_elem, sparse_dataset, write_elem
 
 sc.settings.n_jobs = -1
 
@@ -35,6 +49,10 @@ SUBSAMPLE_LABEL = 'subsample_id'
 INDEX_UNIQUE = '_'
 # Number of array elements copied per slice when recompressing X (~80-160 MB per slice).
 RECOMPRESS_CHUNK_ELEMS = 20_000_000
+# Cells per block when streaming a DRAGEN h5ad (~25M non-zeros, ~200 MB, for M1-depth cells).
+STREAM_BLOCK_CELLS = 5_000
+# Number of leading .mtx.gz entries that every DRAGEN h5ad is cross-checked against.
+MTX_CROSSCHECK_ENTRIES = 200_000
 
 
 def parse_args():
@@ -43,11 +61,19 @@ def parse_args():
         description="Concatenate multiple subsamples using AnnData"
     )
     parser.add_argument(
+        "--h5ads",
+        type=str,
+        nargs='+',
+        required=True,
+        help="Paths to DRAGEN's filtered .h5ad files (the counts are read from these)"
+    )
+    parser.add_argument(
         "--matrices",
         type=str,
         nargs='+',
         required=True,
-        help="Paths to filtered matrix files"
+        help="Paths to filtered .mtx.gz files (only their header and first entries are read, "
+             "to check the corresponding .h5ad)"
     )
     parser.add_argument(
         "--barcodes",
@@ -78,19 +104,92 @@ def parse_args():
     return parser.parse_args()
 
 
-def read_10x(matrix, barcodes, features):
-    """Read one subsample's 10x-format triplet (all feature types) as a CSR float32 AnnData."""
+def read_mtx_header(matrix):
+    """Return (banner line, n_features, n_cells, nnz) of a 10x features x cells .mtx.gz."""
+    with gzip.open(matrix, 'rt') as f:
+        banner = f.readline()
+        for line in f:
+            if not line.startswith('%'):
+                n_features, n_cells, nnz = (int(v) for v in line.split())
+                return banner, n_features, n_cells, nnz
+    raise ValueError(f"{matrix}: no dimension line found")
+
+
+def read_obs_var(matrix, barcodes, features):
+    """Build obs/var exactly as ``sc.read_10x_mtx`` would for this 10x triplet, without reading
+    any counts: read_10x_mtx is handed the real barcodes/features files plus a header-only
+    .mtx with the real dimensions and zero entries. Returns (obs, var, nnz from the header)."""
+    banner, n_features, n_cells, nnz = read_mtx_header(matrix)
     # scanpy expects the three files in one directory with these exact names
     with tempfile.TemporaryDirectory() as tmpdir:
-        shutil.copy(matrix, f"{tmpdir}/matrix.mtx.gz")
+        with gzip.open(f"{tmpdir}/matrix.mtx.gz", 'wt') as f:
+            f.write(banner)
+            f.write(f"{n_features} {n_cells} 0\n")
         shutil.copy(barcodes, f"{tmpdir}/barcodes.tsv.gz")
         shutil.copy(features, f"{tmpdir}/features.tsv.gz")
         adata = sc.read_10x_mtx(tmpdir, var_names='gene_symbols', gex_only=False, cache=False)
-    # read_10x_mtx returns CSC (it transposes the genes-x-cells .mtx); concat_on_disk can only
-    # concatenate CSR along the cell axis, and CSR is the natural layout for cells-x-features
-    # anyway, so the published .h5ad files are now CSR (they used to be CSC).
-    adata.X = sp.csr_matrix(adata.X)
-    return adata
+    return adata.obs, adata.var, nnz
+
+
+def check_dragen_h5ad(X, src, obs, var, mtx_nnz, h5ad, matrix, n_entries=MTX_CROSSCHECK_ENTRIES):
+    """Fail unless DRAGEN's h5ad holds the same matrix as its 10x triplet: same shape, cell
+    barcodes, feature IDs and number of non-zeros, and the same counts for the cells covered by
+    the first `n_entries` .mtx.gz entries. DRAGEN 4.6.0 pre-releases wrote this h5ad with
+    1-based feature indices, which shifts every count one feature to the right and fails the
+    count comparison on the first cell."""
+    if X.shape != (len(obs), len(var)):
+        raise ValueError(f"{h5ad}: X shape {X.shape} != {(len(obs), len(var))} from the 10x triplet")
+    if not np.array_equal(read_elem(src['obs']).index, obs.index):
+        raise ValueError(f"{h5ad}: cell barcodes differ from the 10x barcodes file")
+    if not np.array_equal(read_elem(src['var'])['gene_ids'], var['gene_ids']):
+        raise ValueError(f"{h5ad}: feature IDs differ from the 10x features file")
+    if src['X/indices'].shape[0] != mtx_nnz:
+        raise ValueError(f"{h5ad}: {src['X/indices'].shape[0]} non-zeros, but {matrix} has {mtx_nnz}")
+
+    # The .mtx is features x cells, 1-based, and DRAGEN writes it sorted by cell, so the
+    # first entries cover the first few cells completely (all but the last one seen).
+    with gzip.open(matrix, 'rt') as f:
+        lines = list(itertools.islice((l for l in f if not l.startswith('%')), 1, n_entries + 1))
+    feature, cell, count = np.loadtxt(lines, ndmin=2).T
+    if np.any(np.diff(cell) < 0):
+        raise ValueError(f"{matrix} is not sorted by cell; can't compare it with {h5ad}")
+    n_cells = int(cell[-1]) - 1
+    complete = cell <= n_cells
+    expected = sp.csr_matrix(
+        (count[complete], (cell[complete].astype(int) - 1, feature[complete].astype(int) - 1)),
+        shape=(n_cells, len(var)),
+    )
+    if (X[:n_cells] != expected).nnz:
+        raise ValueError(f"{h5ad}: counts of the first {n_cells} cells differ from {matrix} "
+                         "(e.g. 1-based feature indices)")
+
+
+def stream_subsample(h5ad, matrix, barcodes, features, full_out, crispr_out):
+    """Write one subsample as an uncompressed .h5ad (`full_out`) plus its CRISPR-features-only
+    subset (`crispr_out`), copying X from DRAGEN's h5ad STREAM_BLOCK_CELLS cells at a time.
+    Returns (n_obs, n_vars)."""
+    obs, var, mtx_nnz = read_obs_var(matrix, barcodes, features)
+    crispr_mask = (var['feature_types'] == CRISPR_FEATURE_TYPE).values
+
+    # anndata writes everything but X (and, as before, turns string columns such as
+    # feature_types into categoricals); X is then appended block by block.
+    ad.AnnData(obs=obs, var=var).write_h5ad(full_out)
+    ad.AnnData(obs=obs, var=var[crispr_mask]).write_h5ad(crispr_out)
+
+    with h5py.File(h5ad, 'r') as src, h5py.File(full_out, 'a') as fo, h5py.File(crispr_out, 'a') as co:
+        X = sparse_dataset(src['X'])
+        check_dragen_h5ad(X, src, obs, var, mtx_nnz, h5ad, matrix)
+        for start in range(0, len(obs), STREAM_BLOCK_CELLS):
+            block = X[start:start + STREAM_BLOCK_CELLS].astype(np.float32)
+            block.check_format(full_check=True)  # indices in range, consistent indptr
+            if not block.has_canonical_format:
+                raise ValueError(f"{h5ad}: unsorted or duplicate feature indices near cell {start}")
+            for out, b in ((fo, block), (co, block[:, crispr_mask])):
+                if start == 0:
+                    write_elem(out, 'X', b)
+                else:
+                    sparse_dataset(out['X']).append(b)
+    return len(obs), len(var)
 
 
 def concat_h5ad_files_on_disk(in_files, keys, out_file):
@@ -163,8 +262,8 @@ def main():
 
         subsample_ids = args.subsample_ids.split(',')
 
-        if len(args.matrices) != len(args.barcodes) or len(args.matrices) != len(args.features):
-            raise ValueError("Number of matrix, barcode, and feature files must match")
+        if not (len(args.h5ads) == len(args.matrices) == len(args.barcodes) == len(args.features)):
+            raise ValueError("Number of h5ad, matrix, barcode, and feature files must match")
 
         if len(args.matrices) != len(subsample_ids):
             raise ValueError("Number of files must match number of subsample IDs")
@@ -181,22 +280,17 @@ def main():
             tmpdir = Path(tmpdir)
             full_files, crispr_files = [], []
 
-            # Read each subsample once, spill it to disk, free it
-            for subsample_id, matrix, barcode, feature in zip(
-                subsample_ids, args.matrices, args.barcodes, args.features
+            # Stream each subsample from DRAGEN's h5ad into temporary full and CRISPR-only files
+            for subsample_id, h5ad, matrix, barcode, feature in zip(
+                subsample_ids, args.h5ads, args.matrices, args.barcodes, args.features
             ):
-                print(f"Reading subsample {subsample_id} from {matrix}...")
-                adata = read_10x(matrix, barcode, feature)
-                print(f"subsample {subsample_id}: {adata.n_obs} cells, {adata.n_vars} features")
-
+                print(f"Reading subsample {subsample_id} from {h5ad}...")
                 full_file = tmpdir / f"{subsample_id}.h5ad"
                 crispr_file = tmpdir / f"{subsample_id}.crispr.h5ad"
-                adata.write_h5ad(full_file)
-                crispr_mask = (adata.var['feature_types'] == CRISPR_FEATURE_TYPE).values
-                adata[:, crispr_mask].copy().write_h5ad(crispr_file)
+                n_obs, n_vars = stream_subsample(h5ad, matrix, barcode, feature, full_file, crispr_file)
+                print(f"subsample {subsample_id}: {n_obs} cells, {n_vars} features")
                 full_files.append(full_file)
                 crispr_files.append(crispr_file)
-                del adata
 
             print(f"\nConcatenating {len(full_files)} subsamples on disk...")
             concat_file = tmpdir / "concatenated.h5ad"

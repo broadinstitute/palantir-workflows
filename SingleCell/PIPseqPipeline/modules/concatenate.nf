@@ -10,17 +10,19 @@ process CONCATENATE {
     memory "${params.concatenate_memory_gb}.GB"
     
     input:
-    tuple path(matrices),
+    tuple path(h5ads),
+          path(matrices),
           path(barcodes),
           path(features),
           val(subsample_ids)
-    
+
     output:
     path "${params.supersample_basename}.h5ad", emit: concatenated_adata
     path "${params.supersample_basename}.crispr.h5ad", emit: concatenated_crispr_adata
-    
+
     script:
     // Convert lists to space-separated strings for passing to Python
+    def h5ad_files = h5ads.join(' ')
     def matrix_files = matrices.join(' ')
     def barcode_files = barcodes.join(' ')
     def feature_files = features.join(' ')
@@ -31,8 +33,10 @@ process CONCATENATE {
     export MPLCONFIGDIR=${workflow.launchDir}
     export TORCHINDUCTOR_CACHE_DIR=${workflow.launchDir}
     
-    # Concatenate multiple subsamples using AnnData
+    # Concatenate multiple subsamples using AnnData (counts streamed from DRAGEN's h5ad files,
+    # cross-checked against the .mtx.gz files)
     concatenate_samples.py \\
+        --h5ads ${h5ad_files} \\
         --matrices ${matrix_files} \\
         --barcodes ${barcode_files} \\
         --features ${feature_files} \\
@@ -45,6 +49,7 @@ process CONCATENATE {
     """
     echo "[STUB] Would concatenate ${subsample_ids.size()} subsamples:"
     echo "  Subsamples: ${subsample_id_list}"
+    echo "  h5ad inputs: ${h5ads.join(' ')}"
     echo "  Supersample basename: ${params.supersample_basename}"
     
     touch ${params.supersample_basename}.h5ad
