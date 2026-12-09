@@ -1,25 +1,15 @@
 FROM temp_glimpse_base
 
-WORKDIR /docker_build/
+# The GLIMPSE2 base image (multi-stage build since GLIMPSE v2.1.0) is a slim runtime image
+# that already ships bcftools, bgzip and tabix, but no build tools or wget.
 
 # Install required packages
-RUN apt-get update && DEBIAN_FRONTEND="noninteractive" apt-get install -y openjdk-8-jre-headless curl python3
-
-# Download and build bcftools
-RUN wget https://github.com/samtools/bcftools/releases/download/1.16/bcftools-1.16.tar.bz2 && \
-tar -xf bcftools-1.16.tar.bz2 && \
-rm bcftools-1.16.tar.bz2 && \
-cd bcftools-1.16 && \
-autoheader && \
-autoconf && \
-./configure --enable-libcurl && \
-make install && \
-cd .. && \
-rm -r bcftools-1.16
+RUN apt-get update && \
+    DEBIAN_FRONTEND="noninteractive" apt-get install -y --no-install-recommends openjdk-8-jre-headless curl ca-certificates python3 && \
+    rm -rf /var/lib/apt/lists/*
 
 # Download picard (for updating sequence dictionary)
-RUN wget https://github.com/broadinstitute/picard/releases/download/2.26.11/picard.jar && \
-mv picard.jar /
+RUN curl -fsSL -o /picard.jar https://github.com/broadinstitute/picard/releases/download/2.26.11/picard.jar
 
 WORKDIR /
 # Install gcloud
@@ -28,4 +18,9 @@ tar -xzf google-cloud-cli-linux-x86_64.tar.gz && \
 ./google-cloud-sdk/install.sh -q --path-update True && \
 rm google-cloud-cli-linux-x86_64.tar.gz
 
-RUN rm -r /docker_build/
+# Fail the build if any tool used by the WDL tasks is missing
+RUN bcftools --version > /dev/null && \
+    tabix --version > /dev/null && \
+    java -version && \
+    test -s /picard.jar && \
+    /google-cloud-sdk/bin/gcloud --version > /dev/null

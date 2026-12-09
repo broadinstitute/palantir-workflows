@@ -90,7 +90,7 @@ jobs:
         if: ${{ github.ref == 'refs/heads/main' || steps.check-if-changed.outputs.all_changed_files_count > 0 }}
         run: |
           cd GlimpseImputationPipeline/glimpse_docker
-          ./build_base_and_extension_docker.sh -r https://github.com/odelaneau/GLIMPSE.git -t test -b master -y
+          ./build_base_and_extension_docker.sh -r https://github.com/odelaneau/GLIMPSE.git -t test -b v2.1.0 -y
       -
         name: Build Extract Num Sites Docker
         if: ${{ github.ref == 'refs/heads/main' || steps.check-if-changed.outputs.all_changed_files_count > 0 }}
