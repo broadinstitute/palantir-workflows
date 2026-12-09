@@ -6,7 +6,7 @@
 -- so the ID does not have to be written here. Net cost = cost + credits (e.g. spot/sustained-use discounts).
 -- The export is partitioned by _PARTITIONTIME; the extra 2 days cover late-arriving rows.
 DECLARE days INT64 DEFAULT 30;
-WITH rows AS (
+WITH labeled_rows AS (
   SELECT
     (SELECT value FROM UNNEST(labels) WHERE key = 'ci-run') AS ci_run,
     (SELECT value FROM UNNEST(labels) WHERE key = 'ci-trigger') AS ci_trigger,
@@ -29,6 +29,6 @@ SELECT
   ROUND(SUM(IF(category = 'disk', net_cost, 0)), 2) AS disk,
   ROUND(SUM(IF(category = 'other', net_cost, 0)), 2) AS other,
   ROUND(SUM(net_cost), 2) AS total
-FROM rows
+FROM labeled_rows
 GROUP BY ci_run, ci_trigger
 ORDER BY started DESC;
