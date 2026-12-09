@@ -33,6 +33,10 @@ task DetectHPVIntegrationBreakpoints {
 
 # Check HPV16_Ref coverage
 # Make MSA & phyml tree
+# A sublineage is only called for samples that are HPV16-positive by the pipeline's own definition,
+# i.e. HPV16_Ref is marked Is_Reportable in hpv_status (>= 4 duplex reads, see DetermineHPVStatus).
+# The simplex read count is deliberately not a gate: simplex reads include index-hopped reads, which
+# do not make a sample HPV16-positive.
 task Sublineages {
     input {
         String output_basename
@@ -40,7 +44,7 @@ task Sublineages {
         File bai
         File reference
         File hpv16_sublineages
-        Int read_threshold = 10
+        File hpv_status
 
         Int cpu = 4
         Int memory_gb = 32
@@ -48,13 +52,28 @@ task Sublineages {
     }
 
     command <<<
-        READS=$(samtools view -c ~{bam} HPV16_Ref || echo 0)
+        # Is HPV16 reportable for this sample? hpv_status holds one row per genotype with >0 duplex
+        # reads, so an absent HPV16_Ref row means no HPV16 duplex reads at all. Anything we cannot
+        # read as a reportable HPV16 row - missing row, missing column, unreadable file - leaves
+        # REPORTABLE unset and the sample is reported as HPV16_not_reportable rather than failing.
+        REPORTABLE=$(awk -F'\t' '
+            NR == 1 {
+                for (i = 1; i <= NF; i++) { col[$i] = i }
+                if (!("HPV_Genotype" in col) || !("Is_Reportable" in col)) {
+                    print "WARNING: hpv_status has no HPV_Genotype / Is_Reportable column" > "/dev/stderr"
+                    exit 0
+                }
+                next
+            }
+            $col["HPV_Genotype"] == "HPV16_Ref" { print tolower($col["Is_Reportable"]) }
+        ' ~{hpv_status})
+        REPORTABLE=${REPORTABLE:-absent}
 
-        if [ "$READS" -lt ~{read_threshold} ]; then
-            LINE="~{output_basename},~{output_basename},HPV16_negative,NA"
+        if [ "$REPORTABLE" != "true" ]; then
+            LINE="~{output_basename},~{output_basename},HPV16_not_reportable,NA"
             echo "run_id,library_id,closest_sublineage,patristic_distance" > ~{output_basename}.sublineage_call.csv
             echo "$LINE" >> ~{output_basename}.sublineage_call.csv
-            echo "Only $READS reads (<~{read_threshold}); marking HPV16_negative."
+            echo "HPV16 not reportable (Is_Reportable: $REPORTABLE); no sublineage call."
             touch ~{output_basename}.combo.afa ~{output_basename}.combo.phy ~{output_basename}.combo.phy_phyml_stats.txt ~{output_basename}.combo.phy_phyml_tree.txt
         else
             bcftools mpileup --max-depth 8000 -Ou -f ~{reference} -r HPV16_Ref ~{bam} | \
@@ -193,6 +212,7 @@ workflow HPVDeepSeekTertiaryAnalysis {
         File high_risk_snps_hpv
         File reference
         File hpv16_sublineages
+        File hpv_status
     }
 
     call DetectHPVIntegrationBreakpoints {
@@ -208,6 +228,7 @@ workflow HPVDeepSeekTertiaryAnalysis {
             bai = tumor_bai,
             reference = reference,
             hpv16_sublineages = hpv16_sublineages,
+            hpv_status = hpv_status,
             output_basename = output_basename
     }
 
