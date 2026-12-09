@@ -55,6 +55,8 @@ jobs:
   test_builds:
     runs-on: ubuntu-latest
     needs: [define_changed_dockerfile_matrix, define_all_dockerfile_matrix]
+    # Skip instead of failing on an empty matrix when a PR changes no Dockerfile other than the GLIMPSE one
+    if: ${{ github.ref == 'refs/heads/main' || needs.define_changed_dockerfile_matrix.outputs.matrix != '[]' }}
     strategy:
       matrix:
         dockerfile: ${{ github.ref != 'refs/heads/main' && fromJSON(needs.define_changed_dockerfile_matrix.outputs.matrix) || fromJSON(needs.define_all_dockerfile_matrix.outputs.matrix) }}
