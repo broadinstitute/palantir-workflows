@@ -21,6 +21,8 @@ WITH labeled_rows AS (
   WHERE DATE(_PARTITIONTIME) >= DATE_SUB(CURRENT_DATE(), INTERVAL days + 2 DAY)
     AND project.id = 'broad-gp-hydrogen'
     AND EXISTS (SELECT 1 FROM UNNEST(labels) l WHERE l.key = 'palantir-ci' AND l.value = 'true')
+    -- Labeled buckets have palantir-ci but no ci-run; leave them out rather than as a NULL run.
+    AND EXISTS (SELECT 1 FROM UNNEST(labels) l WHERE l.key = 'ci-run')
 )
 SELECT
   ci_run, ci_trigger,
