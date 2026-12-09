@@ -2,7 +2,7 @@
 
 # This branch is using the following configuration.
 # To replicate this branch, run this script with the following arguments:
-# build_base_and_extension_docker.sh -r "https://github.com/odelaneau/GLIMPSE.git" -b master -t "glimpse_build_test"
+# build_base_and_extension_docker.sh -r "https://github.com/odelaneau/GLIMPSE.git" -b v2.1.0 -t "glimpse_build_test"
 
 set -Eeuo pipefail
 
@@ -24,7 +24,7 @@ Available options:
 -y, --yes       If set, don't ask for confirmation.
 -t, --tag       Tag for the newly created docker image. If the tag does not contain a colon, it will be determined automatically based on the repo and commit hash.
 -r, --repo      Repo URL for the GLIMPSE2 base image (e.g. https://github.com/odelaneau/GLIMPSE.git).
--b, --branch    Branch name for the GLIMPSE2 base image (e.g. master).
+-b, --branch    Branch or tag name for the GLIMPSE2 base image (e.g. v2.1.0 or master).
 EOF
   exit
 }
