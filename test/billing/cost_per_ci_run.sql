@@ -2,8 +2,8 @@
 -- Bucket storage has no ci-run label, so it is not included; see daily_ci_cost_by_service.sql.
 -- GitHub run: https://github.com/broadinstitute/palantir-workflows/actions/runs/<ci_run without "run-">
 -- TODO: check the sku.description patterns against real rows.
--- Replace <TABLE> with broad-gp-hydrogen.billing_export.gcp_billing_export_resource_v1_<ACCOUNT_ID>
--- (billing account ID with "-" replaced by "_"). Net cost = cost + credits (e.g. spot/sustained-use discounts).
+-- The wildcard matches the detailed (resource-level) export table, whose name ends in the billing account ID,
+-- so the ID does not have to be written here. Net cost = cost + credits (e.g. spot/sustained-use discounts).
 -- The export is partitioned by _PARTITIONTIME; the extra 2 days cover late-arriving rows.
 DECLARE days INT64 DEFAULT 30;
 WITH rows AS (
@@ -17,7 +17,7 @@ WITH rows AS (
       ELSE 'other'
     END AS category,
     cost + IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0) AS net_cost
-  FROM `<TABLE>`
+  FROM `broad-gp-hydrogen.billing_export.gcp_billing_export_resource_v1_*`
   WHERE DATE(_PARTITIONTIME) >= DATE_SUB(CURRENT_DATE(), INTERVAL days + 2 DAY)
     AND project.id = 'broad-gp-hydrogen'
     AND EXISTS (SELECT 1 FROM UNNEST(labels) l WHERE l.key = 'palantir-ci' AND l.value = 'true')

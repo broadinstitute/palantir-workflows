@@ -1,7 +1,7 @@
 -- Daily cost of the WDL CI tests (label palantir-ci=true), by service, over the last `days` days.
 -- Includes the test buckets once they carry the palantir-ci label.
--- Replace <TABLE> with broad-gp-hydrogen.billing_export.gcp_billing_export_resource_v1_<ACCOUNT_ID>
--- (billing account ID with "-" replaced by "_"). Net cost = cost + credits (e.g. spot/sustained-use discounts).
+-- The wildcard matches the detailed (resource-level) export table, whose name ends in the billing account ID,
+-- so the ID does not have to be written here. Net cost = cost + credits (e.g. spot/sustained-use discounts).
 -- The export is partitioned by _PARTITIONTIME; the extra 2 days cover late-arriving rows.
 DECLARE days INT64 DEFAULT 30;
 SELECT
@@ -9,7 +9,7 @@ SELECT
   service.description AS service,
   ROUND(SUM(cost + IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0)), 2) AS net_cost,
   ANY_VALUE(currency) AS currency
-FROM `<TABLE>`
+FROM `broad-gp-hydrogen.billing_export.gcp_billing_export_resource_v1_*`
 WHERE DATE(_PARTITIONTIME) >= DATE_SUB(CURRENT_DATE(), INTERVAL days + 2 DAY)
   AND usage_start_time >= TIMESTAMP(DATE_SUB(CURRENT_DATE(), INTERVAL days DAY))
   AND project.id = 'broad-gp-hydrogen'
