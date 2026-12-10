@@ -75,13 +75,13 @@ nextflow run main.nf \
 ## QC Image Contents
 
 The `qc` image includes:
-- **Python 3.10** with conda
-- **AWS CLI v2** - Required for S3 file operations
-- **Python packages**: pandas, numpy, scanpy, anndata, matplotlib, scipy (via conda); crispat and its dependencies (pyro-ppl, torch, etc.) via `pip install` from a git clone
-- **Node.js + Puppeteer + sankeymatic_local** - for the (currently unused/disabled) Sankey plot feature in `bin/generate_supersample_qc.py`
-- **System tools**: git, build-essential
+- **Python 3.10** in a dedicated conda env (`qc`, first on `PATH`), on the `condaforge/miniforge3` base image (Ubuntu 24.04, conda-forge only)
+- **Python packages**: pandas, numpy, scanpy, anndata, matplotlib, scipy (via conda); crispat and its dependencies (pyro-ppl etc.) via `pip install` from a git clone, on top of a CPU-only PyTorch build (the QC tasks don't use GPUs, and the default CUDA build is several GB larger)
+- **PIPseq barcode sequence lists** for the pre-flight checks, at `/opt/pipseq_barcode_lists/` (not in git; see `qc/barcode_lists/README.md`)
+- **System tools**: git, build-essential, procps (`ps`, which Nextflow needs inside the container to record each task's CPU/memory usage)
 
 This single image is used by all non-DRAGEN pipeline processes:
+- `PREFLIGHT_CHECKS`
 - `GENERATE_SUBSAMPLE_QC`
 - `CONCATENATE`
 - `CRISPAT_GUIDE_ASSIGNMENT`

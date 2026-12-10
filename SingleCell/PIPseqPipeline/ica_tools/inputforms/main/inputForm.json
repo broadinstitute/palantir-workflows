@@ -169,7 +169,7 @@
       "id": "qc_container",
       "minValues": 1,
       "maxValues": 1,
-      "value": "079623148045.dkr.ecr.us-east-1.amazonaws.com/cp-prod/483688b7-bc90-442d-810c-7773140e9134:latest"
+      "value": "079623148045.dkr.ecr.us-east-1.amazonaws.com/cp-prod/e73bfed6-5152-43d8-9100-b366135bd7d2:latest"
     },
     {
       "type": "integer",

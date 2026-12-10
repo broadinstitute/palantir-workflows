@@ -18,7 +18,7 @@
     "ref_tar": "/hg38-alt_masked.cnv.hla.methyl_cg.methylated_combined.rna-12-r6.0-1.tar.gz",
     "annotation_file": "/Illumina Gene Annotations/gencode.v32.annotation.gtf",
     "dragen_container": "079623148045.dkr.ecr.us-east-1.amazonaws.com/cp-prod/eed63783-a801-4697-9863-7ee44799be67:latest",
-    "qc_container": "079623148045.dkr.ecr.us-east-1.amazonaws.com/cp-prod/483688b7-bc90-442d-810c-7773140e9134:latest",
+    "qc_container": "079623148045.dkr.ecr.us-east-1.amazonaws.com/cp-prod/e73bfed6-5152-43d8-9100-b366135bd7d2:latest",
     "min_valid_guides": 1,
     "max_valid_guides": 2
 }
