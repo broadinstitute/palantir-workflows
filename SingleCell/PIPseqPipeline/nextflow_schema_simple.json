@@ -290,7 +290,7 @@
                 "concatenate_memory_gb": {
                     "type": "integer",
                     "description": "Memory in GB for CONCATENATE process",
-                    "default": 64,
+                    "default": 16,
                     "fa_icon": "fas fa-memory",
                     "minimum": 1
                 },

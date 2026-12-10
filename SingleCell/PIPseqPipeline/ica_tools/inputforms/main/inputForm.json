@@ -184,7 +184,7 @@
       "id": "concatenate_memory_gb",
       "minValues": 1,
       "maxValues": 1,
-      "value": 64,
+      "value": 16,
       "min": 1
     },
     {

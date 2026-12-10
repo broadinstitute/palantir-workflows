@@ -146,8 +146,11 @@ workflow PIPSEQ_CORE {
 
     // Collect all subsample data for concatenation. Counts are streamed from DRAGEN's h5ad;
     // the .mtx.gz is only used to cross-check it, barcodes/features to build obs/var.
+    // Sorted by subsample ID: a plain toList() follows DRAGEN completion order, which varies
+    // between runs, so the concatenated cells (and subsample_id categories) would be ordered
+    // differently every time.
     concatenate_input_ch = all_subsamples
-        .toList()
+        .toSortedList { a, b -> a.subsample_id <=> b.subsample_id }
         .map { subsamples ->
             tuple(
                 subsamples.collect { it.h5ad },
