@@ -22,8 +22,8 @@ indices, silently shifting every count one feature to the right.
 
 The resulting files are identical (obs, var, X) to what ``anndata.concat(..., join='outer',
 merge='same', label='subsample_id', keys=..., index_unique='_')`` followed by ``write_h5ad``
-would produce from the 10x triplets; this equivalence was verified on the PotC_Pilot_2 CRISPR
-sublibraries and, for the h5ad-streaming read, on DRAGEN 4.6.2 output.
+would produce from the 10x triplets; this equivalence was verified on the CRISPR
+sublibraries of a T100 run and, for the h5ad-streaming read, on DRAGEN 4.6.2 output.
 """
 
 import argparse

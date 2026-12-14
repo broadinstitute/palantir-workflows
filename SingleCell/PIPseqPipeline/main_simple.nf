@@ -78,8 +78,9 @@ def helpMessage() {
       --additional_dragen_args           Additional arguments to pass to DRAGEN command line (optional string)
 
     Pre-flight checks (see README.md, "Pre-flight checks"):
-      --run_preflight_checks        Check barcode list vs kit and GEX/feature pairing from R1 reads before
-                                    DRAGEN (default: ${params.run_preflight_checks})
+      --run_preflight_checks        Check barcode list vs kit and GEX/feature pairing from R1 reads, and the
+                                    feature barcode reference against the feature reads, before DRAGEN
+                                    (default: ${params.run_preflight_checks})
       --preflight_stop_on_problems  Stop before DRAGEN if the checks find a problem; if false, only warn
                                     (default: ${params.preflight_stop_on_problems})
 

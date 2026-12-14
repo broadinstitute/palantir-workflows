@@ -1,6 +1,6 @@
 # PIPseq barcode sequence lists (QC container build input, not in git)
 
-The `PREFLIGHT_CHECKS` process (`bin/preflight_checks.py`) compares the reads against both known
+The `PREFLIGHT_CHECKS` process (`bin/preflight_check_barcode_sequence_list.py`) compares the reads against both known
 PIPseq barcode sequence lists, which are baked into the QC container at `/opt/pipseq_barcode_lists/`.
 They're vendor files and this repository is public, so they're **not committed** (everything in
 this folder except this README and `.gitignore` is ignored). Before building the QC container

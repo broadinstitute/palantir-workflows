@@ -77,8 +77,9 @@ def helpMessage() {
       - All rows with the same RGSM belong to the same subsample
 
     Pre-flight checks (see README.md, "Pre-flight checks"):
-      --run_preflight_checks        Check barcode list vs kit and GEX/feature pairing from R1 reads before
-                                    DRAGEN (default: ${params.run_preflight_checks})
+      --run_preflight_checks        Check barcode list vs kit and GEX/feature pairing from R1 reads, and the
+                                    feature barcode reference against the feature reads, before DRAGEN
+                                    (default: ${params.run_preflight_checks})
       --preflight_stop_on_problems  Stop before DRAGEN if the checks find a problem; if false, only warn
                                     (default: ${params.preflight_stop_on_problems})
 
@@ -92,7 +93,7 @@ def helpMessage() {
       --help                     Show this help message
 
     Behavior:
-      - Runs pre-flight checks on the fastq_list's R1 reads (unless --run_preflight_checks false) and, by
+      - Runs pre-flight checks on the fastq_list's reads (unless --run_preflight_checks false) and, by
         default, stops before DRAGEN if they find a problem -- report in outdir/<supersample_basename>/preflight/
       - Runs DRAGEN scRNA for each subsample
       - Concatenates all subsamples into a supersample AnnData (handles single subsample case automatically) -- always runs

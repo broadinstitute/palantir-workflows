@@ -6,9 +6,9 @@ export_pipeline_to_ica.py.
 Prompts for which ICA project to run in, which already-imported PIPseq pipeline to run
 (flagging whichever one's commit matches the current git HEAD), and which of the
 test/test_inputs_main.json / test/test_inputs_main_simple.json input files to submit -- or
-submits any other inputs file of the same shape given via --inputs (e.g. test/m1_000005701010.json,
-a full-size real sample). The analysis is named pipseq_test_run_<commit> for the built-in test
-inputs, or pipseq_<inputs file name>_<commit> for --inputs (e.g. pipseq_m1_000005701010_<commit>).
+submits any other inputs file of the same shape given via --inputs (e.g. a local, untracked
+inputs file for a full-size real sample). The analysis is named pipseq_test_run_<commit> for the built-in test
+inputs, or pipseq_<inputs file name>_<commit> for --inputs.
 
 File/folder inputs in those JSON files are given as project-relative paths (matching how
 they appear in the ICA project's data tree) rather than ICA data IDs -- this script resolves

@@ -45,7 +45,7 @@ RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/wh
 RUN git clone https://github.com/michaelgatzen/crispat.git
 RUN cd crispat && pip install --no-cache-dir .
 
-# Candidate PIPseq barcode sequence lists for the PREFLIGHT_CHECKS process (bin/preflight_checks.py).
+# Candidate PIPseq barcode sequence lists for the PREFLIGHT_CHECKS process (bin/preflight_check_barcode_sequence_list.py).
 # Not in git (the repo is public): put them into qc/barcode_lists/ before building -- see
 # qc/barcode_lists/README.md. The md5 check makes the build fail if either is missing or different.
 COPY barcode_lists/pipseq_barcode_sequence.txt barcode_lists/whitelist_ealr_crispr_20241217.txt /opt/pipseq_barcode_lists/

@@ -55,12 +55,13 @@ workflow PIPSEQ_CORE {
         exit 1
     }
 
-    // --- Pre-flight checks (barcode list vs kit, GEX/feature pairing), before any DRAGEN job ---
+    // --- Pre-flight checks (barcode list vs kit, GEX/feature pairing, feature barcode reference
+    // vs feature reads), before any DRAGEN job ---
     // preflight_gate_ch emits once the checks are done and acceptable; DRAGEN's input channel is
     // combined with it below, so no DRAGEN job starts before that. On a problem with
     // --preflight_stop_on_problems true, checkPreflightResult() throws and the run stops here.
     if (params.run_preflight_checks) {
-        log.info "Running pre-flight checks (barcode list vs kit, GEX/feature library pairing)..."
+        log.info "Running pre-flight checks (barcode list vs kit, GEX/feature library pairing, feature barcode reference)..."
         preflight_input_ch = subsample_info
             .toList()
             .map { infos ->
@@ -68,13 +69,14 @@ workflow PIPSEQ_CORE {
                     [supersample_id: params.supersample_id],
                     file(fastq_list_path),
                     params.scrna_barcode_sequence_list ? file(params.scrna_barcode_sequence_list) : file('NO_BARCODE_SEQ_LIST'),
+                    params.scrna_feature_barcode_reference ? file(params.scrna_feature_barcode_reference) : file('NO_FEATURE_BARCODE_REF'),
                     infos.collectMany { it.fastq_files }.unique()
                 )
             }
         PREFLIGHT_CHECKS(preflight_input_ch)
-        preflight_gate_ch = PREFLIGHT_CHECKS.out.json.map { json -> checkPreflightResult(json); true }
+        preflight_gate_ch = PREFLIGHT_CHECKS.out.results.map { results -> checkPreflightResult(results); true }
     } else {
-        log.warn "Pre-flight checks disabled (--run_preflight_checks false): barcode list and GEX/feature pairing are NOT checked."
+        log.warn "Pre-flight checks disabled (--run_preflight_checks false): barcode list, GEX/feature pairing and feature barcode reference are NOT checked."
         preflight_gate_ch = Channel.value(true)
     }
 
@@ -212,34 +214,39 @@ workflow PIPSEQ_CORE {
     GENERATE_SUPERSAMPLE_QC(supersample_qc_input)
 }
 
-// Reads PREFLIGHT_CHECKS' JSON and decides whether DRAGEN may run (see README.md, "Pre-flight
-// checks"). PASS: log and continue. FIXABLE/FAIL: stop the run (error) with the problems and the
-// fixes, or, with --preflight_stop_on_problems false, log them as a warning and continue with the
-// inputs as configured. The fixes are never applied automatically.
-def checkPreflightResult(json_file) {
-    def result = new groovy.json.JsonSlurper().parseText(json_file.text)
+// Reads PREFLIGHT_CHECKS' preflight_check_results.tsv (one row per check; see README.md,
+// "Pre-flight checks") and decides whether DRAGEN may run. No FAIL: log (with any warnings from
+// the notes) and continue. A FAIL: stop the run (error) with each failed check's notes, or, with
+// --preflight_stop_on_problems false, log them as a warning and continue with the inputs as
+// configured. The fixes are never applied automatically.
+def checkPreflightResult(results_tsv) {
+    def lines = results_tsv.readLines()
+    def header = lines[0].split('\t', -1) as List
+    def rows = lines.drop(1).findAll { it }.collect { line ->
+        [header, line.split('\t', -1) as List].transpose().collectEntries()
+    }
     def report_dir = "${params.outdir}/${params.supersample_basename}/preflight/"
-    if (result.status == 'PASS') {
-        def notes = []
-        def low = result.subsamples.findAll { k, v -> v.low }.collect { k, v -> k }
-        if (low) notes << "low pairing score (still a clear match) for ${low.join(', ')}"
-        if (result.barcode_list.verdict == 'OTHER_LIST_FITS_BETTER') {
-            notes << "GEX reads fit the '${result.barcode_list.selected}' barcode list better (informational: no feature libraries)"
-        }
-        log.info "Pre-flight checks: PASS" + (notes ? " (${notes.join('; ')}; see ${report_dir})" : "")
+    def failed = rows.findAll { it.preflight_check_result == 'FAIL' }
+    if (!failed) {
+        def notes = rows.findAll { it.preflight_check_result == 'PASS' && it.preflight_check_notes }
+            .collectMany { row -> row.preflight_check_notes.split(' \\| ').collect { "${row.preflight_check}: ${it}" } }
+        def skipped = rows.findAll { it.preflight_check_result == 'SKIPPED' }.collect { it.preflight_check }
+        def pass_message = ["Pre-flight checks: PASS" + (skipped ? " (skipped: ${skipped.join(', ')})" : "")]
+        pass_message += notes.collect { "  warning: ${it}" }
+        if (notes) pass_message << "  See ${report_dir}"
+        log.info pass_message.join('\n')
         return
     }
-    def lines = ["Pre-flight checks: ${result.status}"]
-    lines += result.problems.collect { "  problem: ${it}" }
-    lines += (result.fixes ?: []).collect { "  fix: ${it}" }
-    if (result.status == 'FAIL') lines << "  No safe automatic fix; see the per-subsample verdicts in the report."
-    lines << "  Report: ${report_dir}"
+    def message = ["Pre-flight checks: FAIL"]
+    // a check's notes hold one text per problem, separated by ' | ': one line each
+    message += failed.collectMany { row -> row.preflight_check_notes.split(' \\| ').collect { "  ${row.preflight_check}: ${it}" } }
+    message << "  Details: ${report_dir}preflight_check_metrics.tsv"
     if (params.preflight_stop_on_problems) {
-        lines << "  Stopping before DRAGEN. Fix the inputs and re-run, or re-run with --preflight_stop_on_problems false to run DRAGEN with the inputs as configured anyway."
-        error(lines.join('\n'))
+        message << "  Stopping before DRAGEN. Fix the inputs and re-run, or re-run with --preflight_stop_on_problems false to run DRAGEN with the inputs as configured anyway."
+        error(message.join('\n'))
     }
-    lines << "  Continuing anyway (--preflight_stop_on_problems false): DRAGEN runs with the inputs as configured."
-    log.warn lines.join('\n')
+    message << "  Continuing anyway (--preflight_stop_on_problems false): DRAGEN runs with the inputs as configured."
+    log.warn message.join('\n')
 }
 
 // Write a short manifest describing the output layout. Called from each entrypoint's own
@@ -250,10 +257,11 @@ def writeOutputManifest() {
     manifest.text = """
         Output layout for supersample '${params.supersample_id}' (${params.supersample_basename}):
 
-          preflight/                      Pre-flight check report (barcode list vs kit, GEX/feature
-                                           pairing; only if --run_preflight_checks true), the
-                                           detected barcode list name, and a corrected fastq
-                                           list if libraries were swapped
+          preflight/                      Pre-flight check results (preflight_check_results.tsv:
+                                           PASS/FAIL/SKIPPED per check, with notes) and metrics
+                                           (preflight_check_metrics.tsv), plus a corrected fastq
+                                           list if feature libraries were swapped; only if
+                                           --run_preflight_checks true
           <subsample_id>/dragen_output/  Raw DRAGEN scRNA outputs for that subsample (metrics, barcode
                                            summary, filtered matrix/barcodes/features, and any other files
                                            DRAGEN produced for it)

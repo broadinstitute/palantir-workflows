@@ -114,7 +114,7 @@
     {
       "type": "checkbox",
       "id": "run_preflight_checks",
-      "helpText": "Check barcode list vs kit and GEX/feature library pairing from R1 reads before DRAGEN",
+      "helpText": "Check barcode list vs kit, GEX/feature library pairing and the feature barcode reference against the reads before DRAGEN",
       "minValues": 1,
       "maxValues": 1,
       "value": true
